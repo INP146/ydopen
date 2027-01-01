@@ -1,15 +1,12 @@
-import {
-  AppWindow,
-  FileText,
-  FolderOpen,
-  HardDrive,
-  KeyRound,
-  LayoutDashboard,
-  Server,
-  Settings2,
-  type LucideIcon,
-} from 'lucide-react';
 import type { AppSnapshot } from '../../shared/ipc.js';
+import accessIconUrl from '../assets/nav-icons/access.png';
+import appsIconUrl from '../assets/nav-icons/apps.png';
+import debugIconUrl from '../assets/nav-icons/debug.png';
+import filesIconUrl from '../assets/nav-icons/files.png';
+import overviewIconUrl from '../assets/nav-icons/overview.png';
+import servicesIconUrl from '../assets/nav-icons/services.png';
+import settingsIconUrl from '../assets/nav-icons/settings.png';
+import systemIconUrl from '../assets/nav-icons/system.png';
 import classNotesIconUrl from '../assets/stock-icons/classnotes.png';
 import photosIconUrl from '../assets/stock-icons/photos.png';
 import reciterIconUrl from '../assets/stock-icons/reciter.png';
@@ -30,8 +27,7 @@ interface NavItemDescriptor {
   key: ToolboxModuleKey;
   title: string;
   subtitle: string;
-  icon?: LucideIcon;
-  iconSrc?: string;
+  iconSrc: string;
   badgeText?: string;
   badgeVariant?: 'success' | 'warning' | 'secondary';
 }
@@ -49,7 +45,7 @@ export function Sidebar({ activeModule, snapshot, onSelectModule }: SidebarProps
       key: 'overview',
       title: '设备概览',
       subtitle: '实机状态与快捷控制',
-      icon: LayoutDashboard,
+      iconSrc: overviewIconUrl,
       badgeText: snapshot?.root.overview?.activeSlotHardened
         ? '已硬化'
         : snapshot?.root.connected
@@ -61,7 +57,7 @@ export function Sidebar({ activeModule, snapshot, onSelectModule }: SidebarProps
       key: 'apps',
       title: '应用管理',
       subtitle: 'Falcon 小程序与快编',
-      icon: AppWindow,
+      iconSrc: appsIconUrl,
       badgeText: appCount > 0 ? `${appCount}` : undefined,
       badgeVariant: 'secondary',
     },
@@ -69,7 +65,7 @@ export function Sidebar({ activeModule, snapshot, onSelectModule }: SidebarProps
       key: 'files',
       title: '文件管理',
       subtitle: '/userdisk 资料传输',
-      icon: FolderOpen,
+      iconSrc: filesIconUrl,
     },
   ];
 
@@ -78,7 +74,7 @@ export function Sidebar({ activeModule, snapshot, onSelectModule }: SidebarProps
       key: 'services',
       title: '系统服务',
       subtitle: 'SSH · ADB · 防清退',
-      icon: Server,
+      iconSrc: servicesIconUrl,
       badgeText: agentOnline
         ? servicesAttention
           ? '留意'
@@ -96,13 +92,13 @@ export function Sidebar({ activeModule, snapshot, onSelectModule }: SidebarProps
       key: 'access',
       title: '连接与授权',
       subtitle: '无线配对 · SSH / ADB 公钥',
-      icon: KeyRound,
+      iconSrc: accessIconUrl,
     },
     {
       key: 'system',
       title: '系统与备份',
       subtitle: '母盘 · 镜像库 · A/B 槽',
-      icon: HardDrive,
+      iconSrc: systemIconUrl,
       badgeText: goldenCount > 0 ? '母盘' : '待备',
       badgeVariant: goldenCount > 0 ? 'success' : 'warning',
     },
@@ -110,13 +106,13 @@ export function Sidebar({ activeModule, snapshot, onSelectModule }: SidebarProps
       key: 'settings',
       title: '设置',
       subtitle: '存储路径 · 工具链',
-      icon: Settings2,
+      iconSrc: settingsIconUrl,
     },
     {
       key: 'debug',
       title: '设备日志',
       subtitle: '守护进程 · SSH · 宿主日志',
-      icon: FileText,
+      iconSrc: debugIconUrl,
     },
   ];
 
@@ -159,7 +155,6 @@ export function Sidebar({ activeModule, snapshot, onSelectModule }: SidebarProps
         {label}
       </div>
       {items.map((item) => {
-        const Icon = item.icon;
         const isActive = activeModule === item.key;
         return (
           <button
@@ -173,34 +168,21 @@ export function Sidebar({ activeModule, snapshot, onSelectModule }: SidebarProps
                 : 'border-transparent text-muted-foreground hover:bg-accent/70 hover:text-foreground dark:hover:bg-zinc-900/55',
             )}
           >
-            {item.iconSrc ? (
-              <div
-                className={cn(
-                  'flex size-7 shrink-0 items-center justify-center overflow-hidden rounded-[7px] shadow-xs transition-all',
-                  isActive
-                    ? 'ring-1 ring-foreground/15 dark:ring-white/25'
-                    : 'opacity-90 group-hover:opacity-100',
-                )}
-              >
-                <img
-                  src={item.iconSrc}
-                  alt={item.title}
-                  draggable={false}
-                  className="size-full object-cover select-none"
-                />
-              </div>
-            ) : (
-              <div
-                className={cn(
-                  'flex size-7 shrink-0 items-center justify-center rounded-md border transition-colors',
-                  isActive
-                    ? 'border-border bg-secondary text-foreground dark:border-zinc-700/80 dark:bg-zinc-800/90 dark:text-zinc-100'
-                    : 'border-transparent bg-secondary/70 text-muted-foreground group-hover:border-border group-hover:text-foreground dark:bg-zinc-900/60',
-                )}
-              >
-                {Icon && <Icon className="size-3.5" />}
-              </div>
-            )}
+            <div
+              className={cn(
+                'flex size-7 shrink-0 items-center justify-center overflow-hidden rounded-[7px] shadow-xs transition-all',
+                isActive
+                  ? 'ring-1 ring-foreground/15 dark:ring-white/25'
+                  : 'opacity-90 group-hover:opacity-100',
+              )}
+            >
+              <img
+                src={item.iconSrc}
+                alt={item.title}
+                draggable={false}
+                className="size-full object-cover select-none"
+              />
+            </div>
 
             <div className="flex min-w-0 flex-1 flex-col">
               <div className="flex items-center justify-between gap-1.5">
