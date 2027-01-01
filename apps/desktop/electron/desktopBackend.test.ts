@@ -85,7 +85,7 @@ describe('DesktopBackend isolated home library & Golden Stock auto-discovery', (
       await expect(backend.deleteBackup(goldenDir)).rejects.toThrow(/原厂全量母盘备份受保护/);
       await expect(
         backend.clearDeviceLog('ota' as unknown as 'agent'),
-      ).rejects.toThrow(/仅支持清空 agent 或 sshd 日志/);
+      ).rejects.toThrow(/不支持清空 ota 日志/);
     } finally {
       fs.rmSync(tmpHome, { recursive: true, force: true });
     }

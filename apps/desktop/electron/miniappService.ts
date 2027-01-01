@@ -1,6 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import type { InstalledMiniappSummary, MiniappGuardSummary } from '../shared/ipc.js';
+import {
+  SERVICE_APP_GUARD,
+  type InstalledMiniappSummary,
+  type ServiceSummary,
+} from '../shared/ipc.js';
 import type { AdbClient } from './adbClient.js';
 
 export const YDOPEN_MINIAPP_ID = '8009000000000002';
@@ -226,10 +230,11 @@ export async function uninstallCompanionMiniapp(adb: AdbClient, serial: string):
   await uninstallMiniappByIdViaAdb(adb, serial, YDOPEN_MINIAPP_ID);
 }
 
-export async function probeMiniappGuardViaAdb(
+/** 没有 Agent 时直接看标记文件；此时不存在开机对账，`enabled` 与 `active` 相同。 */
+export async function probeAppGuardViaAdb(
   adb: AdbClient,
   serial: string,
-): Promise<MiniappGuardSummary> {
+): Promise<ServiceSummary> {
   const raw = await adb
     .shell(
       serial,
@@ -239,18 +244,28 @@ export async function probeMiniappGuardViaAdb(
     .catch(() => '');
   const flagPresent = raw.includes('PRESENT');
   return {
+    id: SERVICE_APP_GUARD,
+    kind: 'builtin',
+    name: '自制应用防清退',
+    description: '阻止原厂桌面联网后静默卸载自制应用',
     enabled: flagPresent,
     active: flagPresent,
-    flagPresent,
+    state: flagPresent ? 'running' : 'stopped',
+    pid: null,
+    uptimeSec: null,
+    detail: null,
     lastError: null,
+    restarts: 0,
+    lastExit: null,
+    needsRestart: false,
   };
 }
 
-export async function setMiniappGuardViaAdb(
+export async function setAppGuardViaAdb(
   adb: AdbClient,
   serial: string,
   active: boolean,
-): Promise<MiniappGuardSummary> {
+): Promise<ServiceSummary> {
   const identity = await adb.identity(serial);
   if (!identity.includes('uid=0(root)')) {
     throw new Error('修改防清退标记文件前需要先具备 root 权限');
@@ -259,5 +274,5 @@ export async function setMiniappGuardViaAdb(
     ? `printf '1\\n' > ${APP_WHITELIST_CLEAN_DISABLE_FLAG_PATH} && chmod 644 ${APP_WHITELIST_CLEAN_DISABLE_FLAG_PATH}`
     : `rm -f ${APP_WHITELIST_CLEAN_DISABLE_FLAG_PATH}`;
   await adb.shell(serial, cmd, 10_000);
-  return probeMiniappGuardViaAdb(adb, serial);
+  return probeAppGuardViaAdb(adb, serial);
 }

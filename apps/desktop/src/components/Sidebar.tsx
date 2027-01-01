@@ -3,6 +3,7 @@ import {
   FileText,
   FolderOpen,
   HardDrive,
+  KeyRound,
   LayoutDashboard,
   Server,
   Settings2,
@@ -15,6 +16,7 @@ import reciterIconUrl from '../assets/stock-icons/reciter.png';
 import stockConfigIconUrl from '../assets/stock-icons/stockconfig.png';
 import wordbookIconUrl from '../assets/stock-icons/wordbook.png';
 import { cn } from '../lib/utils.js';
+import { needsAttention } from '../modules/services/serviceModel.js';
 import type { ToolboxModuleKey } from '../navigation.js';
 import { Badge } from './ui/badge.js';
 
@@ -39,7 +41,7 @@ export function Sidebar({ activeModule, snapshot, onSelectModule }: SidebarProps
   const appCount = snapshot?.installedApps.length ?? 0;
   const agentOnline = Boolean(snapshot?.agent.reachable);
   const servicesAttention = Boolean(
-    snapshot?.agent.miniappGuard && !snapshot.agent.miniappGuard.active,
+    snapshot?.agent.customServicesPaused || snapshot?.agent.services.some(needsAttention),
   );
 
   const workbenchItems: NavItemDescriptor[] = [
@@ -108,7 +110,7 @@ export function Sidebar({ activeModule, snapshot, onSelectModule }: SidebarProps
     {
       key: 'services',
       title: '系统服务',
-      subtitle: 'SSH · ADB · 免密 · 防清退',
+      subtitle: 'SSH · ADB · 防清退',
       icon: Server,
       badgeText: agentOnline
         ? servicesAttention
@@ -122,6 +124,12 @@ export function Sidebar({ activeModule, snapshot, onSelectModule }: SidebarProps
         : agentOnline
           ? 'success'
           : 'secondary',
+    },
+    {
+      key: 'access',
+      title: '连接与授权',
+      subtitle: '无线配对 · SSH / ADB 公钥',
+      icon: KeyRound,
     },
     {
       key: 'system',

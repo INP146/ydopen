@@ -192,61 +192,26 @@ export function sortAndFilterApps(apps, filterMode) {
   return decorated;
 }
 
-export function deriveServiceSummary(ssh, usb, appGuard) {
-  const sshEnabled = Boolean(
-    ssh && (ssh.enabled !== undefined ? ssh.enabled : ssh.autostart)
-  );
-  const sshActive = Boolean(
-    ssh && (ssh.active !== undefined ? ssh.active : ssh.running)
-  );
-  const sshRunning = Boolean(ssh && ssh.running);
+const SERVICE_STATES = {
+  running: { label: '运行中', tone: 'emerald' },
+  starting: { label: '启动中', tone: 'sky' },
+  stopping: { label: '停止中', tone: 'sky' },
+  waiting: { label: '等待连接', tone: 'sky' },
+  backoff: { label: '重试中', tone: 'amber' },
+  failed: { label: '无法运行', tone: 'rose' },
+  stopped: { label: '已停止', tone: 'slate' }
+};
 
-  const adbEnabled = Boolean(
-    usb && (usb.adbEnabled !== undefined ? usb.adbEnabled : usb.adbAutostart)
-  );
-  const adbActive = Boolean(
-    usb &&
-      (usb.adbActive !== undefined
-        ? usb.adbActive
-        : usb.adbRunning || usb.adbEnabledInConfig)
-  );
-  const adbRunning = Boolean(usb && usb.adbRunning);
-  const usbAttached = Boolean(
-    usb && (usb.usbAttached !== undefined ? usb.usbAttached : usb.adbRunning)
-  );
-  const adbKeysCount = usb && typeof usb.adbKeysCount === 'number' ? usb.adbKeysCount : 0;
+export function describeServiceState(state) {
+  return SERVICE_STATES[state] || { label: String(state || '未知'), tone: 'slate' };
+}
 
-  const guardEnabled = appGuard ? Boolean(appGuard.enabled) : false;
-  const guardActive = appGuard ? Boolean(appGuard.active) : false;
-
-  return {
-    ssh: {
-      enabled: sshEnabled,
-      active: sshActive,
-      running: sshRunning,
-      pid: ssh && ssh.pid ? ssh.pid : null,
-      port: (ssh && ssh.port) || 22,
-      shortLabel: sshRunning ? '运行中' : sshActive ? '拉起中' : '已停止',
-      tone: sshRunning ? 'emerald' : sshActive ? 'amber' : 'slate'
-    },
-    adb: {
-      enabled: adbEnabled,
-      active: adbActive,
-      running: adbRunning,
-      usbAttached,
-      adbKeysCount,
-      shortLabel: !adbActive ? '已停止' : adbRunning ? '已连线' : !usbAttached ? '待插线' : '对账中',
-      tone: !adbActive ? 'slate' : adbRunning ? 'emerald' : 'sky'
-    },
-    guard: {
-      supported: Boolean(appGuard),
-      enabled: guardEnabled,
-      active: guardActive,
-      flagPresent: Boolean(appGuard && appGuard.flagPresent),
-      shortLabel: !appGuard ? '未知' : guardActive ? '保护中' : '已关闭',
-      tone: !appGuard ? 'slate' : guardActive ? 'emerald' : 'amber'
-    }
-  };
+/** One dot for the whole list: the worst state wins, otherwise green once anything runs. */
+export function servicesTone(services) {
+  const states = (Array.isArray(services) ? services : []).map((s) => s.state);
+  if (states.indexOf('failed') !== -1) return 'rose';
+  if (states.indexOf('backoff') !== -1) return 'amber';
+  return states.indexOf('running') !== -1 ? 'emerald' : 'slate';
 }
 
 export function classifyLogLineLevel(line) {

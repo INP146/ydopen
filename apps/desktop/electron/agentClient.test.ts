@@ -2,14 +2,12 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { describe, expect, it } from 'vitest';
 import { expandMotionPreview } from '../shared/screenPreview.js';
-import type { ScreenStreamPacket } from '../shared/ipc.js';
+import type { ScreenStreamPacket, ServiceSaveRequest } from '../shared/ipc.js';
 import type { AdbClient } from './adbClient.js';
 import {
   UsbAgentClient,
   Yds2StreamParser,
   decompressLz4Block,
-  normalizeAgentSshStatus,
-  normalizeAgentUsbStatus,
   parseAdbForwardList,
 } from './agentClient.js';
 
@@ -26,64 +24,64 @@ describe('parseAdbForwardList', () => {
   });
 });
 
-describe('normalizeAgentSshStatus & normalizeAgentUsbStatus', () => {
-  it('preserves authoritative enabled/active fields even when observed processes lag behind', () => {
-    const ssh = normalizeAgentSshStatus({
-      enabled: true,
-      active: false,
-      autostart: true,
-      running: false,
-      reconciling: false,
-      pid: null,
-      port: 22,
-      hostKeyFingerprint: '256 SHA256:synthetic',
-      authorizedKeysCount: 1,
-      wifiIps: ['192.0.2.10'],
-      lastError: null,
+describe('UsbAgentClient services', () => {
+  it('uses the generic service and authorization routes and surfaces agent errors', async () => {
+    const calls: string[] = [];
+    const request: ServiceSaveRequest = {
+      definition: {
+        schema: 1,
+        name: '示例',
+        description: '',
+        exec: ['/userdisk/apps/demo'],
+        workingDirectory: null,
+        environment: {},
+        restart: 'on-failure',
+        stopTimeoutSec: 10,
+      },
+      createOnly: true,
+      makeExecutable: true,
+    };
+    const server = http.createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on('data', (c: Buffer) => chunks.push(c));
+      req.on('end', () => {
+        // Agent 会把带 Origin 的请求当作网页请求拒绝。
+        expect(req.headers.origin).toBeUndefined();
+        const body = Buffer.concat(chunks).toString('utf8');
+        calls.push(`${req.method} ${req.url} ${body}`.trim());
+        const missing = req.url?.startsWith('/services/nope');
+        res.writeHead(missing ? 404 : 200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(missing ? { error: '没有名为 nope 的服务' } : { services: [], customPaused: null }));
+      });
     });
-    // `service stop` while system service is enabled: `enabled` stays true, `active` is false.
-    expect(ssh.enabled).toBe(true);
-    expect(ssh.active).toBe(false);
-    expect(ssh.running).toBe(false);
-
-    const usb = normalizeAgentUsbStatus({
-      adbEnabled: true,
-      adbActive: true,
-      adbAutostart: true,
-      adbRunning: false,
-      adbEnabledInConfig: true,
-      usbAttached: false,
-      adbReconciling: false,
-      adbKeysCount: 2,
-      lastError: null,
-    });
-    // Unplugged cable (`adbRunning: false, usbAttached: false`) must not flip `adbActive` off.
-    expect(usb.adbEnabled).toBe(true);
-    expect(usb.adbActive).toBe(true);
-    expect(usb.usbAttached).toBe(false);
-    expect(usb.adbKeysCount).toBe(2);
-  });
-
-  it('gracefully synthesizes enabled/active when connected to a pre-Epoch-2 agent', () => {
-    const legacySsh = normalizeAgentSshStatus({
-      autostart: true,
-      running: true,
-      pid: 42,
-      port: 22,
-      hostKeyFingerprint: null,
-      wifiIps: [],
-    });
-    expect(legacySsh.enabled).toBe(true);
-    expect(legacySsh.active).toBe(true);
-
-    const legacyUsb = normalizeAgentUsbStatus({
-      adbRunning: true,
-      adbEnabledInConfig: true,
-      adbAutostart: false,
-    });
-    expect(legacyUsb.adbEnabled).toBe(false);
-    expect(legacyUsb.adbActive).toBe(true);
-    expect(legacyUsb.adbKeysCount).toBe(0);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    try {
+      const client = UsbAgentClient.forLocalPort((server.address() as AddressInfo).port);
+      expect(await client.listServices()).toEqual({ services: [], customPaused: null });
+      await client.controlService('usb-adb', 'restart');
+      await client.saveService('demo', request);
+      await client.getService('demo');
+      await client.deleteService('demo');
+      await client.resumeCustomServices();
+      await client.getAccess();
+      await client.listSshKeys();
+      await client.listAdbKeys();
+      await expect(client.controlService('nope', 'start')).rejects.toThrow('没有名为 nope 的服务');
+      expect(calls).toEqual([
+        'GET /services',
+        'POST /services/usb-adb/action {"action":"restart"}',
+        `PUT /services/demo ${JSON.stringify(request)}`,
+        'GET /services/demo',
+        'DELETE /services/demo',
+        'POST /service-manager/resume',
+        'GET /auth',
+        'GET /auth/ssh/keys',
+        'GET /auth/adb/keys',
+        'POST /services/nope/action {"action":"start"}',
+      ]);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 });
 
@@ -127,39 +125,6 @@ describe('UsbAgentClient YDS2 LZ4 screen stream & touch input endpoints', () => 
           receivedInputs.push(JSON.parse(Buffer.concat(chunks).toString('utf8')));
           res.writeHead(200, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ ok: true, screenAwake: true }));
-        });
-        return;
-      }
-
-      if (req.method === 'GET' && url.pathname === '/services/miniapp-guard') {
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(
-          JSON.stringify({
-            enabled: true,
-            active: true,
-            flagPresent: true,
-            lastError: null,
-          }),
-        );
-        return;
-      }
-
-      if (req.method === 'POST' && url.pathname === '/services/miniapp-guard') {
-        const chunks: Buffer[] = [];
-        req.on('data', (c: Buffer) => chunks.push(c));
-        req.on('end', () => {
-          const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { action: string };
-          const active = body.action === 'start' || body.action === 'enable';
-          const enabled = body.action === 'disable' ? false : true;
-          res.writeHead(200, { 'Content-Type': 'application/json' });
-          res.end(
-            JSON.stringify({
-              enabled,
-              active,
-              flagPresent: active,
-              lastError: null,
-            }),
-          );
         });
         return;
       }
@@ -213,22 +178,6 @@ describe('UsbAgentClient YDS2 LZ4 screen stream & touch input endpoints', () => 
       });
       expect(inputRes).toEqual({ ok: true, screenAwake: true });
       expect(receivedInputs).toEqual([{ action: 'tap', x: 420, y: 140 }]);
-
-      const guardInitial = await client.getMiniappGuardStatus();
-      expect(guardInitial).toEqual({
-        enabled: true,
-        active: true,
-        flagPresent: true,
-        lastError: null,
-      });
-
-      const guardStopped = await client.controlMiniappGuard('stop');
-      expect(guardStopped).toEqual({
-        enabled: true,
-        active: false,
-        flagPresent: false,
-        lastError: null,
-      });
 
       expect(adbCalls).toBe(0);
     } finally {

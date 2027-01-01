@@ -2,7 +2,7 @@
 
 本文记录面向有道 X8（`4.61.1+` 及后续官方固件）的开源静态 ARMv7 `ydopen-adbd` 替代方案设计，用于彻底解除已硬化设备对原厂 `/usr/bin/adbd` 版本差异的依赖。
 
-> **状态说明**：静态 ARMv7 `ydopen-adbd` 构建工具链、纯 C99 RSA-2048 验签、主机 `$YDOPEN_HOME/adb/` 密钥收口、设备端 `usb.rs` 三级回退接管、热更新与只读保底打入、以及桌面端「系统服务」ADB 公钥管理面板均已落地并在真机 FunctionFS 上验证通过（RSA 授权/拒绝、`adb shell`、`adb forward` 与 10 MiB 往返传输校验通过）；`4.61.1` / `4.61.2` 原厂 `adbd` 变更实测结论见 [docs/firmware-compatibility.md](firmware-compatibility.md)。
+> **状态说明**：静态 ARMv7 `ydopen-adbd` 构建工具链、纯 C99 RSA-2048 验签、主机 `$YDOPEN_HOME/adb/` 密钥收口、设备端 `usb.rs` 三级回退接管、热更新与只读保底打入、以及桌面端「连接与授权」ADB 公钥管理面板均已落地并在真机 FunctionFS 上验证通过（RSA 授权/拒绝、`adb shell`、`adb forward` 与 10 MiB 往返传输校验通过）；`4.61.1` / `4.61.2` 原厂 `adbd` 变更实测结论见 [docs/firmware-compatibility.md](firmware-compatibility.md)。
 
 ---
 
@@ -51,10 +51,10 @@
 1. **默认启用标准 ADB RSA 公钥认证（`ADB_AUTH`）且密钥收口至 `$YDOPEN_HOME`**
    - **不要求用户自装 `adb`，不污染 `~/.android/`**：桌面端由 `paths.ts` 派生 `$YDOPEN_HOME/adb/` 目录，并在调起内置 `platform-tools` 时注入 `ANDROID_USER_HOME=$YDOPEN_HOME/adb`（同时备选考虑 `ADB_VENDOR_KEYS` / 独立 `ANDROID_ADB_SERVER_PORT` 以避免与用户本机已有 `5037` 全局 `adb server` 串键），自动生成并持久化桌面端专属的 `$YDOPEN_HOME/adb/adbkey` 与 `adbkey.pub`；
    - `ydopen-adbd` 启动时读取合并公钥列表（`/userdisk/ydopen/config/adb/adb_keys` + 只读保底 `/etc/ydopen/adb_keys`）；桌面端配对或开启 USB ADB 时，自动将 `$YDOPEN_HOME/adb/adbkey.pub` 写入设备公钥列表；
-   - **与 SSH 公钥管理保持对称**：SSH 是给用户自己的外部终端用的，因此「系统服务」提供可选扫描本机 `~/.ssh/*.pub` 一键注入；同理，若用户还想在系统终端用自己另装的外部 `adb` 连词典笔，也可在「系统服务」提供**可选扫描并导入 `~/.android/adbkey.pub`**（或手动粘贴公钥）到 `/userdisk/ydopen/config/adb/adb_keys`，但不作为 YDOpen 正常运行的前置依赖；
+   - **与 SSH 公钥管理保持对称**：SSH 是给用户自己的外部终端用的，因此「连接与授权」提供可选扫描本机 `~/.ssh/*.pub` 一键注入；同理，若用户还想在系统终端用自己另装的外部 `adb` 连词典笔，也可在「连接与授权」提供**可选扫描并导入 `~/.android/adbkey.pub`**（或手动粘贴公钥）到 `/userdisk/ydopen/config/adb/adb_keys`，但不作为 YDOpen 正常运行的前置依赖；
    - 已授权电脑插线即可无缝免密使用 `adb shell` / `adb push` / `adb forward`，未授权电脑会被 `adbd` 拒绝（`unauthorized`）。
 2. **与现有 `services.json` 开关的关系**：
-   - `usbAdb` 开关控制是否将 ConfigFS 切换为 `mtp_adb` 并拉起 `ydopen-adbd`（始终执行 RSA-2048 公钥认证）；关闭时彻底不运行 `ydopen-adbd`，切回纯 `mtp`。
+   - `usb-adb` 服务控制是否将 ConfigFS 切换为 `mtp_adb` 并拉起 `ydopen-adbd`（始终执行 RSA-2048 公钥认证）；停止时彻底不运行 `ydopen-adbd`，切回纯 `mtp`。
 3. **句柄与进程组隔离**：
    - `ydopen-agent` 拉起 `ydopen-adbd` 必须复用 `CommandDaemonExt`（对 `fd >= 3` 设置 `FD_CLOEXEC`），确保 `ydopen-adbd` 绝不继承 `127.0.0.1:19461` 监听套接字，也不受 `ydopen-agent` 热更新重启牵连。
 

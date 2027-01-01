@@ -21,18 +21,18 @@ const STABLE_UPTIME: Duration = Duration::from_secs(60);
 static STOPPING: AtomicBool = AtomicBool::new(false);
 static WORKER_PID: AtomicI32 = AtomicI32::new(0);
 
-struct Backoff {
+pub struct Backoff {
     next: Duration,
 }
 
 impl Backoff {
-    fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             next: INITIAL_BACKOFF,
         }
     }
 
-    fn delay_after(&mut self, uptime: Duration) -> Duration {
+    pub fn delay_after(&mut self, uptime: Duration) -> Duration {
         if uptime >= STABLE_UPTIME {
             self.next = INITIAL_BACKOFF;
         }
@@ -161,6 +161,10 @@ pub fn run(start_banner: &str, worker: &dyn Fn(bool) -> i32) {
     let handler: extern "C" fn(libc::c_int) = on_stop_signal;
     set_stop_handler(handler as libc::sighandler_t);
     mask_stop_signals(libc::SIG_UNBLOCK);
+
+    // A hot update through `ydopen-adbd` hands down its umask of 0, which would leave service
+    // definitions, run as root, writable by every process on the device.
+    unsafe { libc::umask(0o022) };
 
     logging::info("supervisor", start_banner);
 

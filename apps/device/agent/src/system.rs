@@ -3,6 +3,7 @@ use crate::paths::{
     YDOPEN_RELEASE_PATH,
 };
 use crate::proc::{CommandTimeoutExt, ACTION_TIMEOUT, QUERY_TIMEOUT};
+use crate::services;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::env;
@@ -684,6 +685,7 @@ pub fn handle_slot_action(req: SlotActionRequest) -> Result<SlotActionResponse, 
 }
 
 pub fn schedule_device_reboot() {
+    services::custom::before_reboot();
     thread::spawn(|| {
         thread::sleep(Duration::from_millis(350));
         let _ = Command::new("/bin/sync").output_timeout(QUERY_TIMEOUT);

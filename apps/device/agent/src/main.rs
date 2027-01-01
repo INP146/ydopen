@@ -16,8 +16,8 @@ mod system;
 mod usb;
 
 use http_util::{
-    binary_response, error_response, json_response, parse_json_body, parse_json_or_query,
-    parse_query_map,
+    binary_response, error_response, is_from_web_page, json_response, parse_json_body,
+    parse_json_or_query, parse_query_map,
 };
 use paths::{
     APPLOG_DIR, DEFAULT_AGENT_PORT, DEFAULT_LISTEN_ADDR, LOGS_DIR, RUNTIME_DIR, SSH_CONFIG_DIR,
@@ -42,6 +42,11 @@ fn handle_request(mut req: Request, started_at: Instant) {
     let method = req.method().clone();
     let raw_url = req.url().to_string();
     let path = raw_url.split('?').next().unwrap_or("/");
+
+    if is_from_web_page(req.headers()) {
+        let _ = req.respond(error_response(403, "拒绝来自网页的请求"));
+        return;
+    }
 
     // Fast lane 1: Persistent binary frame push stream (hands socket off to dedicated stream thread
     // immediately so none of the HTTP worker threads are tied up).
@@ -93,20 +98,25 @@ fn handle_request(mut req: Request, started_at: Instant) {
     let response = match (&method, path) {
         (&Method::Get, "/health") => json_response(200, &system::get_health_status(started_at)),
         (&Method::Get, "/system/status") => json_response(200, &system::get_system_status()),
-        (&Method::Get, "/services/ssh") => json_response(200, &ssh::get_ssh_status()),
-        (&Method::Post, "/services/ssh") => {
-            match parse_json_or_query(&mut req, &raw_url, ssh::SshActionRequest::from_query) {
-                Ok(body) => match ssh::handle_ssh_action(body) {
-                    Ok(status) => json_response(200, &status),
-                    Err(msg) => error_response(400, msg),
-                },
-                Err(msg) => error_response(400, msg),
-            }
+        (&Method::Get, "/services") => json_response(200, &services::list()),
+        (_, p) if p.starts_with("/services/") => {
+            handle_service_route(&mut req, &raw_url, &p["/services/".len()..])
         }
-        (&Method::Get, "/services/ssh/keys") => {
+        (&Method::Post, "/service-manager/resume") => match services::custom::resume() {
+            Ok(()) => json_response(200, &services::list()),
+            Err((status, msg)) => error_response(status, msg),
+        },
+        (&Method::Get, "/auth") => json_response(
+            200,
+            &serde_json::json!({
+                "ssh": ssh::get_ssh_access(),
+                "adb": { "authorizedKeysCount": usb::list_adb_keys().keys.len() },
+            }),
+        ),
+        (&Method::Get, "/auth/ssh/keys") => {
             json_response(200, &ssh_keys::list_authorized_keys_in(Path::new(SSH_CONFIG_DIR)))
         }
-        (&Method::Post, "/services/ssh/keys") => {
+        (&Method::Post, "/auth/ssh/keys") => {
             match parse_json_body::<ssh_keys::SshKeysActionRequest>(&mut req) {
                 Ok(body) => {
                     let _ = ssh::ensure_ssh_config_files();
@@ -118,18 +128,8 @@ fn handle_request(mut req: Request, started_at: Instant) {
                 Err(msg) => error_response(400, msg),
             }
         }
-        (&Method::Get, "/services/usb") => json_response(200, &usb::get_usb_status()),
-        (&Method::Post, "/services/usb") => {
-            match parse_json_or_query(&mut req, &raw_url, usb::UsbActionRequest::from_query) {
-                Ok(body) => match usb::handle_usb_action(body) {
-                    Ok(status) => json_response(200, &status),
-                    Err(msg) => error_response(400, msg),
-                },
-                Err(msg) => error_response(400, msg),
-            }
-        }
-        (&Method::Get, "/services/usb/keys") => json_response(200, &usb::list_adb_keys()),
-        (&Method::Post, "/services/usb/keys") => {
+        (&Method::Get, "/auth/adb/keys") => json_response(200, &usb::list_adb_keys()),
+        (&Method::Post, "/auth/adb/keys") => {
             match parse_json_body::<usb::AdbKeysActionRequest>(&mut req) {
                 Ok(body) => match usb::handle_adb_keys_action(body) {
                     Ok(res) => json_response(200, &res),
@@ -138,20 +138,6 @@ fn handle_request(mut req: Request, started_at: Instant) {
                 Err(msg) => error_response(400, msg),
             }
         }
-        (&Method::Get, "/services/miniapp-guard") => {
-            json_response(200, &miniapp::get_miniapp_guard_status())
-        }
-        (&Method::Post, "/services/miniapp-guard") => match parse_json_or_query(
-            &mut req,
-            &raw_url,
-            miniapp::MiniappGuardActionRequest::from_query,
-        ) {
-            Ok(body) => match miniapp::handle_miniapp_guard_action(body) {
-                Ok(status) => json_response(200, &status),
-                Err(msg) => error_response(400, msg),
-            },
-            Err(msg) => error_response(400, msg),
-        },
         (&Method::Get, "/apps") => json_response(200, &miniapp::list_installed_miniapps()),
         (&Method::Post, "/apps/install") => {
             let q = parse_query_map(&raw_url);
@@ -316,6 +302,44 @@ fn handle_request(mut req: Request, started_at: Instant) {
     let _ = req.respond(response);
 }
 
+/// `rest` is everything after `/services/`: `<id>` or `<id>/action`.
+fn handle_service_route(
+    req: &mut Request,
+    raw_url: &str,
+    rest: &str,
+) -> Response<std::io::Cursor<Vec<u8>>> {
+    let (id, sub) = rest.split_once('/').unwrap_or((rest, ""));
+    let not_found = || error_response(404, format!("没有名为 {id} 的服务"));
+    match (req.method(), sub) {
+        (&Method::Get, "") => match services::get(id) {
+            Some(status) => json_response(200, &status),
+            None => not_found(),
+        },
+        (&Method::Put, "") => match parse_json_body::<services::custom::SaveRequest>(req) {
+            Ok(body) => match services::custom::save(id, body) {
+                Ok(status) => json_response(200, &status),
+                Err((status, msg)) => error_response(status, msg),
+            },
+            Err(msg) => error_response(400, msg),
+        },
+        (&Method::Delete, "") => match services::custom::delete(id) {
+            Ok(()) => json_response(200, &services::list()),
+            Err((status, msg)) => error_response(status, msg),
+        },
+        (&Method::Post, "action") => {
+            match parse_json_or_query(req, raw_url, services::ServiceActionRequest::from_query) {
+                Ok(body) => match services::act(id, body.action) {
+                    Some(Ok(status)) => json_response(200, &status),
+                    Some(Err((status, msg))) => error_response(status, msg),
+                    None => not_found(),
+                },
+                Err(msg) => error_response(400, msg),
+            }
+        }
+        (method, _) => error_response(404, format!("Not found: {method} /services/{rest}")),
+    }
+}
+
 fn parse_listen_addr() -> Result<SocketAddr, String> {
     let mut args = env::args().skip(1);
     let mut addr_str = String::from(DEFAULT_LISTEN_ADDR);
@@ -340,42 +364,6 @@ fn parse_listen_addr() -> Result<SocketAddr, String> {
         ));
     }
     Ok(addr)
-}
-
-fn format_services_reconcile_summary() -> String {
-    let usb_st = usb::get_usb_status();
-    let usb_desc = if usb_st.adb_active {
-        if usb_st.adb_running {
-            format!("启用(ydopen-adbd运行中, keys={})", usb_st.adb_keys_count)
-        } else if !usb_st.usb_attached {
-            String::from("启用(待插线)")
-        } else {
-            String::from("启用(对账中)")
-        }
-    } else {
-        String::from("已停用")
-    };
-    let ssh_st = ssh::get_ssh_status();
-    let ssh_desc = if ssh_st.running {
-        format!(
-            "运行中(pid={}, port={})",
-            ssh_st.pid.unwrap_or(0),
-            ssh_st.port
-        )
-    } else if !Path::new("/usr/sbin/sshd").exists() {
-        String::from("无二进制")
-    } else if ssh_st.active {
-        String::from("未就绪")
-    } else {
-        String::from("已停用")
-    };
-    let guard_st = miniapp::get_miniapp_guard_status();
-    let guard_desc = if guard_st.active {
-        "保护中"
-    } else {
-        "已关闭"
-    };
-    format!("服务对账完成：usb_adb={usb_desc}, ssh={ssh_desc}, app_guard={guard_desc}")
 }
 
 fn main() {
@@ -406,7 +394,7 @@ fn main() {
 /// Serves requests until the listener fails; the supervisor then starts a fresh worker.
 fn run_worker(listen_addr: SocketAddr, first_start: bool) -> i32 {
     let listen_port = listen_addr.port();
-    services::init_store_for_port(listen_port);
+    services::init(listen_port);
     if listen_port == DEFAULT_AGENT_PORT {
         ota::recover_interrupted_check();
     }
@@ -421,10 +409,8 @@ fn run_worker(listen_addr: SocketAddr, first_start: bool) -> i32 {
             ),
         );
         let _guard = services::lock_reconcile();
-        usb::reconcile_usb_units(true);
-        ssh::reconcile_ssh_unit();
-        miniapp::reconcile_miniapp_guard();
-        logging::info("worker", &format_services_reconcile_summary());
+        services::reconcile_all(true);
+        logging::info("worker", &format!("服务对账完成：{}", services::summary()));
     }
 
     let server = match Server::http(listen_addr) {
@@ -444,6 +430,9 @@ fn run_worker(listen_addr: SocketAddr, first_start: bool) -> i32 {
         }
     };
 
+    // Last on purpose: user services may only start once every way into the device is up.
+    services::custom::start(listen_port);
+
     // Continuous desired-state supervision loop: keeps real OS daemons (`sshd`, `adbd`,
     // `/tmp/.usb_config`, and shell-unlock markers) reconciled toward the authoritative
     // `services` configuration (e.g., reviving `sshd` within 2s if stock `sshd_service` runs
@@ -459,9 +448,7 @@ fn run_worker(listen_addr: SocketAddr, first_start: bool) -> i32 {
             }
             screen::reap_stale_virtual_touch();
             let _guard = services::lock_reconcile();
-            ssh::reconcile_ssh_unit();
-            usb::reconcile_usb_units(false);
-            miniapp::reconcile_miniapp_guard();
+            services::reconcile_all(false);
             drop(_guard);
             if manage_default_logs && (ticks == 1 || ticks % 7 == 0) {
                 beacon::maybe_broadcast_ssh_beacon();

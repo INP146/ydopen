@@ -10,6 +10,7 @@ export type ToolboxModuleKey =
   | 'reciter'
   | 'stockconfig'
   | 'services'
+  | 'access'
   | 'debug'
   | 'system'
   | 'settings';

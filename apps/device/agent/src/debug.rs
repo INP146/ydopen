@@ -1,5 +1,6 @@
 use crate::paths::{LOGS_DIR, RUNTIME_DIR};
 use crate::proc::{CommandTimeoutExt, ACTION_TIMEOUT, QUERY_TIMEOUT};
+use crate::services::custom;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
@@ -117,6 +118,43 @@ fn list_applog_files_sorted(applog_dir: &Path) -> Vec<(String, SystemTime)> {
     files
 }
 
+fn read_log_file(
+    source: &str,
+    target: &Path,
+    file_name: String,
+    available_files: Vec<String>,
+    limit: usize,
+) -> Result<LogReadResponse, String> {
+    let exists = target.exists();
+    let (total_bytes, truncated, content) = if exists {
+        read_file_tail_utf8(target, limit)?
+    } else {
+        (0, false, String::new())
+    };
+    Ok(LogReadResponse {
+        source: source.to_string(),
+        path: Some(target.to_string_lossy().into_owned()),
+        selected_file: Some(file_name),
+        available_files,
+        exists,
+        total_bytes,
+        truncated,
+        content,
+    })
+}
+
+/// Logs written by Ydopen itself, relative to the log directory. None for stock logs.
+fn managed_log_name(source: &str) -> Option<String> {
+    match source {
+        "agent" => Some(String::from("ydopen-agent.log")),
+        "sshd" => Some(String::from("sshd.log")),
+        _ => source
+            .strip_prefix("service:")
+            .filter(|id| custom::is_valid_id(id))
+            .map(custom::log_file_name),
+    }
+}
+
 pub fn read_device_log_with_roots(
     source: &str,
     requested_file: Option<&str>,
@@ -126,73 +164,17 @@ pub fn read_device_log_with_roots(
     applog_dir: &Path,
 ) -> Result<LogReadResponse, String> {
     let limit = clamp_log_max_bytes(max_bytes);
+    if let Some(name) = managed_log_name(source) {
+        let primary = ydopen_logs_dir.join(&name);
+        let fallback = runtime_dir.join(&name);
+        let target = if primary.exists() || !fallback.exists() {
+            primary
+        } else {
+            fallback
+        };
+        return read_log_file(source, &target, name.clone(), vec![name], limit);
+    }
     match source {
-        "agent" => {
-            let primary = ydopen_logs_dir.join("ydopen-agent.log");
-            let fallback = runtime_dir.join("ydopen-agent.log");
-            let target = if primary.exists() || !fallback.exists() {
-                primary
-            } else {
-                fallback
-            };
-            let selected = Some(String::from("ydopen-agent.log"));
-            if !target.exists() {
-                return Ok(LogReadResponse {
-                    source: String::from("agent"),
-                    path: Some(target.to_string_lossy().into_owned()),
-                    selected_file: selected,
-                    available_files: vec![String::from("ydopen-agent.log")],
-                    exists: false,
-                    total_bytes: 0,
-                    truncated: false,
-                    content: String::new(),
-                });
-            }
-            let (total_bytes, truncated, content) = read_file_tail_utf8(&target, limit)?;
-            Ok(LogReadResponse {
-                source: String::from("agent"),
-                path: Some(target.to_string_lossy().into_owned()),
-                selected_file: selected,
-                available_files: vec![String::from("ydopen-agent.log")],
-                exists: true,
-                total_bytes,
-                truncated,
-                content,
-            })
-        }
-        "sshd" => {
-            let primary = ydopen_logs_dir.join("sshd.log");
-            let fallback = runtime_dir.join("sshd.log");
-            let target = if primary.exists() || !fallback.exists() {
-                primary
-            } else {
-                fallback
-            };
-            let selected = Some(String::from("sshd.log"));
-            if !target.exists() {
-                return Ok(LogReadResponse {
-                    source: String::from("sshd"),
-                    path: Some(target.to_string_lossy().into_owned()),
-                    selected_file: selected,
-                    available_files: vec![String::from("sshd.log")],
-                    exists: false,
-                    total_bytes: 0,
-                    truncated: false,
-                    content: String::new(),
-                });
-            }
-            let (total_bytes, truncated, content) = read_file_tail_utf8(&target, limit)?;
-            Ok(LogReadResponse {
-                source: String::from("sshd"),
-                path: Some(target.to_string_lossy().into_owned()),
-                selected_file: selected,
-                available_files: vec![String::from("sshd.log")],
-                exists: true,
-                total_bytes,
-                truncated,
-                content,
-            })
-        }
         "miniapp" => {
             let sorted = list_applog_files_sorted(applog_dir);
             let available_files: Vec<String> = sorted.into_iter().map(|(name, _)| name).collect();
@@ -220,58 +202,15 @@ pub fn read_device_log_with_roots(
             };
 
             let target: PathBuf = applog_dir.join(&file_name);
-            if !target.exists() {
-                return Ok(LogReadResponse {
-                    source: String::from("miniapp"),
-                    path: Some(target.to_string_lossy().into_owned()),
-                    selected_file: Some(file_name),
-                    available_files,
-                    exists: false,
-                    total_bytes: 0,
-                    truncated: false,
-                    content: String::new(),
-                });
-            }
-            let (total_bytes, truncated, content) = read_file_tail_utf8(&target, limit)?;
-            Ok(LogReadResponse {
-                source: String::from("miniapp"),
-                path: Some(target.to_string_lossy().into_owned()),
-                selected_file: Some(file_name),
-                available_files,
-                exists: true,
-                total_bytes,
-                truncated,
-                content,
-            })
+            read_log_file(source, &target, file_name, available_files, limit)
         }
         "ota" => {
-            let target = applog_dir.join("ota.log");
-            let selected = Some(String::from("ota.log"));
-            if !target.exists() {
-                return Ok(LogReadResponse {
-                    source: String::from("ota"),
-                    path: Some(target.to_string_lossy().into_owned()),
-                    selected_file: selected,
-                    available_files: vec![String::from("ota.log")],
-                    exists: false,
-                    total_bytes: 0,
-                    truncated: false,
-                    content: String::new(),
-                });
-            }
-            let (total_bytes, truncated, content) = read_file_tail_utf8(&target, limit)?;
-            Ok(LogReadResponse {
-                source: String::from("ota"),
-                path: Some(target.to_string_lossy().into_owned()),
-                selected_file: selected,
-                available_files: vec![String::from("ota.log")],
-                exists: true,
-                total_bytes,
-                truncated,
-                content,
-            })
+            let name = String::from("ota.log");
+            read_log_file(source, &applog_dir.join(&name), name.clone(), vec![name], limit)
         }
-        other => Err(format!("不支持的日志源：{other}（可选 agent / sshd / miniapp / ota）")),
+        other => Err(format!(
+            "不支持的日志源：{other}（可选 agent / sshd / miniapp / ota / service:<id>）"
+        )),
     }
 }
 
@@ -317,7 +256,7 @@ pub fn rotate_default_managed_logs() {
     rotate_managed_logs_with_roots(Path::new(LOGS_DIR), Path::new(RUNTIME_DIR));
 }
 
-/// Clears a Ydopen-managed log file (`agent` or `sshd`) in-place and removes its `.1` rotated
+/// Clears a Ydopen-managed log file in-place and removes its `.1` rotated
 /// archive, while refusing to touch stock Youdao `applog` files (`miniapp` / `ota`).
 pub fn clear_device_log_with_roots(
     source: &str,
@@ -325,21 +264,14 @@ pub fn clear_device_log_with_roots(
     runtime_dir: &Path,
     applog_dir: &Path,
 ) -> Result<LogReadResponse, String> {
-    let file_name = match source {
-        "agent" => "ydopen-agent.log",
-        "sshd" => "sshd.log",
-        "miniapp" | "ota" => {
-            return Err(format!(
-                "安全限制：不允许清空原厂系统日志（{source}），仅支持清空 agent 或 sshd 日志"
-            ));
-        }
-        other => {
-            return Err(format!("不支持的日志源：{other}（仅允许清空 agent 或 sshd）"));
-        }
+    let Some(file_name) = managed_log_name(source) else {
+        return Err(format!(
+            "不能清空 {source} 日志，仅支持 agent、sshd 与自定义服务的日志"
+        ));
     };
 
     for dir in [ydopen_logs_dir, runtime_dir] {
-        let target = dir.join(file_name);
+        let target = dir.join(&file_name);
         truncate_log_in_place(&target)?;
         let rotated = dir.join(format!("{file_name}.1"));
         if rotated.exists() {

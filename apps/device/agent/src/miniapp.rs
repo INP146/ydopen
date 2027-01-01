@@ -1,9 +1,8 @@
 use crate::logging;
 use crate::paths::{APP_WHITELIST_CLEAN_DISABLE_FLAG_PATH, MINIAPP_PKG_ROOT, RUNTIME_DIR};
 use crate::proc::{CommandTimeoutExt, ACTION_TIMEOUT, INSTALL_TIMEOUT, QUERY_TIMEOUT};
-use crate::services::{self, ServiceUnitId, ServiceUnitOp};
-use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use crate::services::{self, Observation, Service, ServiceState};
+use serde::Serialize;
 use std::fs;
 use std::io::Read;
 use std::os::unix::fs::PermissionsExt;
@@ -26,34 +25,6 @@ pub struct InstalledMiniappInfo {
 #[serde(rename_all = "camelCase")]
 pub struct AppsListResponse {
     pub apps: Vec<InstalledMiniappInfo>,
-}
-
-#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct MiniappGuardStatus {
-    /// Authoritative persistent system-service config (`enabled` on cold boot + supervised).
-    pub enabled: bool,
-    /// Authoritative live service switch (`service start/stop` desired state).
-    pub active: bool,
-    /// Observed `/userdata/.disable_app_whitelist_clean` presence on disk.
-    pub flag_present: bool,
-    pub last_error: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MiniappGuardActionRequest {
-    pub action: String,
-}
-
-impl MiniappGuardActionRequest {
-    pub fn from_query(q: &HashMap<String, String>) -> Result<Self, String> {
-        let action = q
-            .get("action")
-            .cloned()
-            .ok_or_else(|| String::from("缺少 action 参数"))?;
-        Ok(Self { action })
-    }
 }
 
 /// Reconciles `flag_path` (`/userdata/.disable_app_whitelist_clean`) toward `desired_active`.
@@ -96,63 +67,67 @@ pub fn reconcile_miniapp_guard_at(flag_path: &Path, desired_active: bool) -> Res
     }
 }
 
-pub fn reconcile_miniapp_guard() {
-    let snap = services::get_unit_snapshot(ServiceUnitId::AppWhitelistGuard);
+/// Applies the desired state once. Caller must hold `services::lock_reconcile()`.
+fn apply_app_guard(active: bool) -> Result<(), String> {
     let flag_path = Path::new(APP_WHITELIST_CLEAN_DISABLE_FLAG_PATH);
-    match reconcile_miniapp_guard_at(flag_path, snap.active) {
-        Ok(changed) => {
-            let _ = services::set_last_miniapp_guard_error(None);
-            if changed {
-                logging::info(
-                    "app-guard",
-                    if snap.active {
-                        "已写入 /userdata/.disable_app_whitelist_clean（拦截原厂桌面云端白名单清退）"
-                    } else {
-                        "已移除 /userdata/.disable_app_whitelist_clean（恢复原厂桌面云端白名单策略）"
-                    },
-                );
-            }
-        }
-        Err(err) => {
-            if services::set_last_miniapp_guard_error(Some(err.clone())) {
+    if reconcile_miniapp_guard_at(flag_path, active)? {
+        logging::info(
+            "app-guard",
+            if active {
+                "已写入 /userdata/.disable_app_whitelist_clean（拦截原厂桌面云端白名单清退）"
+            } else {
+                "已移除 /userdata/.disable_app_whitelist_clean（恢复原厂桌面云端白名单策略）"
+            },
+        );
+    }
+    Ok(())
+}
+
+pub struct AppGuardService;
+
+impl Service for AppGuardService {
+    fn id(&self) -> &'static str {
+        services::APP_GUARD
+    }
+
+    fn name(&self) -> &'static str {
+        "自制应用防清退"
+    }
+
+    fn description(&self) -> &'static str {
+        "阻止原厂桌面联网后静默卸载自制应用"
+    }
+
+    fn start(&self) -> Result<(), String> {
+        apply_app_guard(true)
+    }
+
+    fn stop(&self) -> Result<(), String> {
+        apply_app_guard(false)
+    }
+
+    /// There is no process to replace; just make sure the flag is in place.
+    fn restart(&self) -> Result<(), String> {
+        apply_app_guard(true)
+    }
+
+    fn reconcile(&self, _first_boot: bool) {
+        let error = apply_app_guard(services::is_active(self.id())).err();
+        if services::set_last_error(self.id(), error.clone()) {
+            if let Some(err) = error {
                 logging::warn("app-guard", &err);
             }
         }
     }
-}
 
-pub fn get_miniapp_guard_status() -> MiniappGuardStatus {
-    let snap = services::get_unit_snapshot(ServiceUnitId::AppWhitelistGuard);
-    MiniappGuardStatus {
-        enabled: snap.enabled,
-        active: snap.active,
-        flag_present: Path::new(APP_WHITELIST_CLEAN_DISABLE_FLAG_PATH).is_file(),
-        last_error: services::get_last_miniapp_guard_error(),
-    }
-}
-
-pub fn handle_miniapp_guard_action(
-    req: MiniappGuardActionRequest,
-) -> Result<MiniappGuardStatus, String> {
-    let op = match req.action.as_str() {
-        "start" => ServiceUnitOp::Start,
-        "stop" => ServiceUnitOp::Stop,
-        "enable" => ServiceUnitOp::EnableService,
-        "disable" => ServiceUnitOp::DisableService,
-        other => {
-            return Err(format!(
-                "不支持的防清退服务操作：{other}（可选 start / stop / enable / disable）"
-            ));
+    fn observe(&self, active: bool, has_error: bool) -> Observation {
+        let present = Path::new(APP_WHITELIST_CLEAN_DISABLE_FLAG_PATH).is_file();
+        Observation {
+            state: ServiceState::converging(active, present, has_error),
+            pid: None,
+            detail: None,
         }
-    };
-
-    let _guard = services::lock_reconcile();
-    services::mutate_unit(ServiceUnitId::AppWhitelistGuard, op)?;
-    reconcile_miniapp_guard();
-    if let Some(err) = services::get_last_miniapp_guard_error() {
-        return Err(err);
     }
-    Ok(get_miniapp_guard_status())
 }
 
 pub fn validate_miniapp_cli_output(stdout: &str, stderr: &str) -> Result<Option<String>, String> {
@@ -224,7 +199,7 @@ pub fn install_miniapp_amr<R: Read>(
 
     {
         let _guard = services::lock_reconcile();
-        reconcile_miniapp_guard();
+        AppGuardService.reconcile(false);
     }
 
     fs::create_dir_all(RUNTIME_DIR).map_err(|e| format!("创建运行目录失败：{e}"))?;

@@ -58,7 +58,7 @@ flowchart LR
        ```text
        restrict,port-forwarding,permitopen="127.0.0.1:19461",command="/bin/false" ssh-ed25519 AAAA... ydopen-tunnel@<host-id>
        ```
-       即使该私钥在极端情况下泄露，也无法打开交互式 shell、执行命令或转发除 `19461` 外的其他端口。
+       这些选项只挡住直接打开 shell 和转发其他端口。`ydopen-agent` 的接口具备 root 能力（例如可以上传文件覆盖 `authorized_keys`），所以该私钥泄露等同于 root 凭据泄露，应立即从设备的 `authorized_keys` 中移除对应公钥（见 [system-services.md](system-services.md) 第 7 节）。
      - 通过已信任的 USB 通道读取设备当前的 OpenSSH 主机公钥原文（`ssh_host_ed25519_key.pub`）与指纹、设备唯一标识及当前 `wifiIps`，落盘至本地 `$YDOPEN_HOME/config.json`。
 3. **严格主机公钥校验（防局域网 MITM）**
    - 无线建连时必须使用 USB 配对阶段固定的设备主机公钥做严格比对，**绝不做盲目跳过校验（`StrictHostKeyChecking=no`）**；
@@ -91,7 +91,7 @@ flowchart LR
 ### 5.1 设备端改动（极小）
 1. `apps/device/agent/src/ssh.rs`：
    - 默认与保底 `sshd_config` 显式加入 `AllowTcpForwarding local`；
-   - `/services/ssh` 补充返回主机公钥原文 `hostKeyPublic`（与已有 `hostKeyFingerprint` 并列），供桌面端在 USB 配对时固定主机身份；提供无 fork 轻量的 `read_beacon_ssh_info()` 给 UDP 信标使用。
+   - `GET /auth` 返回主机公钥原文 `hostKeyPublic`（与已有 `hostKeyFingerprint` 并列），供桌面端在 USB 配对时固定主机身份；提供无 fork 轻量的 `read_beacon_ssh_info()` 给 UDP 信标使用。
 2. `apps/device/agent/src/ssh_keys.rs`：
    - 支持写入带 OpenSSH 最小权限选项前缀（`restrict,port-forwarding,permitopen="127.0.0.1:19461",command="/bin/false"`）的公钥行，并在解析、去重、列表展示与删除时正确识别（区分「Ydopen 托管无线隧道密钥」与「用户终端密钥」）。
 3. `apps/device/agent/src/beacon.rs`：
@@ -116,8 +116,8 @@ flowchart LR
 ### 5.3 桌面端 UI（克制、不打扰有线主流程）
 1. **顶栏状态区分**：连接状态徽章明确区分 `Agent 在线`（USB）与 `无线在线`，无线态提供「断开无线」快捷操作；插上 USB 线后自动保持 USB 优先并接管。
 2. **设备概览 / 未连接态入口**：
-   - USB 在线时在「无线网络与守护服务」卡片中提供「一键配对无线 / 刷新配对」按钮；
-   - 未插 USB 时，首页展示已配对的无线设备卡片（收到 UDP 信标时显示绿色「局域网已发现」徽章与实时 IP，允许编辑 IP、一键「无线连接」或移除配对）。
+   - 首页只显示连接状态并提供连接与断开；配对、刷新配对与移除配对在「连接与授权」中进行；
+   - 未插 USB 时，首页展示已配对的无线设备卡片（收到 UDP 信标时显示绿色「局域网已发现」徽章与实时 IP，允许编辑 IP、一键「无线连接」）。
 3. **无线态模块门禁提示**：「系统与备份」等仅限 USB 的操作区在无线模式下统一显示只读提示横幅，不隐藏已有本地备份/镜像库的只读浏览能力。
 
 ### 5.4 第一版实机验收清单
@@ -140,6 +140,6 @@ flowchart LR
 3. **多设备无线连接池**
    - 在顶栏设备选择器中统一展示「USB 设备 + 已配对无线设备」并支持多设备快速切换。
 4. **笔端 Miniapp 密钥管理与一键吊销**
-   - 在词典笔端配套 `Ydopen` miniapp 的「系统服务」页展示已配对的电脑隧道公钥列表，支持在电脑丢失或不再信任时直接从笔端一键撤销。
+   - 在词典笔端配套 `Ydopen` miniapp 中展示已配对的电脑隧道公钥列表，支持在电脑丢失或不再信任时直接从笔端一键撤销。
 5. **无 USB 首次配对（可选）**
    - 在已硬化但手头没有数据线的场景下，允许用户通过已知 IP + 一次性密码/笔端 Miniapp 展示的主机指纹确认完成首次无线配对并自动下发受限隧道公钥。

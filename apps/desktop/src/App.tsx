@@ -22,6 +22,7 @@ import {
   writeStoredThemeMode,
 } from './lib/theme.js';
 import { cn } from './lib/utils.js';
+import { AccessModule } from './modules/AccessModule.js';
 import { AppsModule } from './modules/AppsModule.js';
 import { ClassNotesModule } from './modules/ClassNotesModule.js';
 import { FilesModule } from './modules/FilesModule.js';
@@ -410,6 +411,16 @@ export function App() {
 
                   {activeModule === 'services' && (
                     <SystemServicesModule
+                      snapshot={snapshot}
+                      busyLabel={busyLabel}
+                      onRunAction={runAction}
+                      onSnapshotChange={setSnapshot}
+                      onNotice={notifySuccess}
+                    />
+                  )}
+
+                  {activeModule === 'access' && (
+                    <AccessModule
                       snapshot={snapshot}
                       busyLabel={busyLabel}
                       onRunAction={runAction}

@@ -297,10 +297,8 @@ async function deployMutableYdopenRuntime(params: {
     serial,
     [
       'set -e',
-      'mkdir -p /userdisk/ydopen/bin /userdisk/ydopen/config/ssh /userdisk/ydopen/config/usb /userdisk/ydopen/config/adb /userdisk/ydopen/logs /userdisk/ydopen/stage',
-      'chmod 700 /userdisk/ydopen/config/ssh /userdisk/ydopen/config/usb /userdisk/ydopen/config/adb',
-      'if [ ! -f /userdisk/ydopen/config/ssh/autostart ]; then echo "1" >/userdisk/ydopen/config/ssh/autostart; fi',
-      'if [ ! -f /userdisk/ydopen/config/usb/adb_autostart ]; then echo "1" >/userdisk/ydopen/config/usb/adb_autostart; fi',
+      'mkdir -p /userdisk/ydopen/bin /userdisk/ydopen/config/ssh /userdisk/ydopen/config/adb /userdisk/ydopen/logs /userdisk/ydopen/stage',
+      'chmod 700 /userdisk/ydopen/config/ssh /userdisk/ydopen/config/adb',
     ].join('\n'),
     30_000,
   );

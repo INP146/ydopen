@@ -5,6 +5,13 @@ import {
   YDOPEN_BUNDLED_AGENT_VERSION,
   YDOPEN_BUNDLED_MINIAPP_VERSION,
   YDOPEN_PROTOCOL_EPOCH,
+  SERVICE_APP_GUARD,
+  SERVICE_SSH,
+  SERVICE_USB_ADB,
+  type ServiceAction,
+  type ServiceDefinition,
+  type ServiceLogSource,
+  type ServiceSaveRequest,
   type AdbAuthorizedKeysSnapshot,
   type AdbToolStatus,
   type AgentLiveSummary,
@@ -38,7 +45,6 @@ import {
   type LocalAdbPublicKey,
   type LocalSshPublicKey,
   type MiniappCompanionStatus,
-  type MiniappGuardControlAction,
   type OtaDownloadProgressEvent,
   type OtaDownloadResult,
   type OtaInspectReport,
@@ -62,11 +68,9 @@ import {
   type ScreenStreamPacket,
   type ScreenshotCaptureResult,
   type SshAuthorizedKeyEntry,
-  type SshControlAction,
   type StockConfigSnapshot,
   type StorageCleanupResult,
   type StorageCleanupTarget,
-  type UsbControlRequest,
   type UsbDeviceInfo,
   type WordbookKeyRef,
   type WordbookMutationResult,
@@ -171,9 +175,9 @@ import {
   launchCompanionMiniapp,
   launchMiniappByIdViaAdb,
   listInstalledMiniappsViaAdb,
-  probeMiniappGuardViaAdb,
+  probeAppGuardViaAdb,
   resolveCompanionMiniappAmr,
-  setMiniappGuardViaAdb,
+  setAppGuardViaAdb,
   uninstallCompanionMiniapp,
   uninstallMiniappByIdViaAdb,
 } from './miniappService.js';
@@ -195,11 +199,16 @@ const DISCONNECTED_AGENT: AgentLiveSummary = {
   recipeRev: null,
   pid: null,
   uptimeSec: null,
-  ssh: null,
-  usb: null,
-  miniappGuard: null,
+  services: [],
+  customServicesPaused: null,
+  access: null,
   appsCount: 0,
 };
+
+/** 自定义服务只存在于 Agent 中，没有直接读写文件的 ADB 备用通道。 */
+function isServiceLog(source: string): source is ServiceLogSource {
+  return source.startsWith('service:');
+}
 
 export class DesktopBackend {
   readonly paths: PathsSummary;
@@ -353,14 +362,14 @@ export class DesktopBackend {
     overview: DeviceSystemOverview | null;
     rootAuthenticated: boolean;
   }> {
-    const [health, agentSys, ssh, usb, miniappGuard, appsRes] = await Promise.all([
+    const [health, agentSys, serviceList, access, appsRes] = await Promise.all([
       agentClient.getHealth(),
       agentClient.getSystemStatus(),
-      agentClient.getSshStatus(),
-      agentClient.getUsbStatus().catch(() => null),
-      agentClient.getMiniappGuardStatus().catch(() => null),
+      agentClient.listServices().catch(() => ({ services: [], customPaused: null })),
+      agentClient.getAccess().catch(() => null),
       agentClient.listApps(),
     ]);
+    const { services } = serviceList;
     const installedApps: InstalledMiniappSummary[] = appsRes.apps.map((a) => {
       const supportUninstall = a.supportUninstall ?? a.appId.startsWith('8009');
       return {
@@ -393,9 +402,9 @@ export class DesktopBackend {
       recipeRev: health.recipeRev ?? null,
       pid: health.pid,
       uptimeSec: health.uptimeSec,
-      ssh,
-      usb,
-      miniappGuard,
+      services,
+      customServicesPaused: serviceList.customPaused ?? null,
+      access,
       appsCount: installedApps.length,
     };
 
@@ -450,7 +459,7 @@ export class DesktopBackend {
       miniapp,
       installedApps,
       overview,
-      rootAuthenticated: Boolean(usb?.adbRunning),
+      rootAuthenticated: services.some((s) => s.id === SERVICE_USB_ADB && s.state === 'running'),
     };
   }
 
@@ -623,13 +632,13 @@ export class DesktopBackend {
               root.authenticated = true;
               root.identity = 'uid=0(root)';
             }
-            if (agent.reachable && agent.ssh) {
+            if (agent.reachable && agent.access) {
               this.syncPairedWirelessMetadata(activeSerial, {
                 label: root.overview?.hardwareModel,
-                wifiIps: agent.ssh.wifiIps,
-                port: agent.ssh.port,
-                hostKeyPublic: agent.ssh.hostKeyPublic ?? null,
-                hostKeyFingerprint: agent.ssh.hostKeyFingerprint,
+                wifiIps: agent.access.ssh.wifiIps,
+                port: agent.access.ssh.port,
+                hostKeyPublic: agent.access.ssh.hostKeyPublic,
+                hostKeyFingerprint: agent.access.ssh.hostKeyFingerprint,
               });
               config = readDesktopConfig(this.paths);
             }
@@ -649,11 +658,11 @@ export class DesktopBackend {
                 const [probed, adbApps, adbGuard] = await Promise.all([
                   probeLiveDevice(client, activeSerial),
                   listInstalledMiniappsViaAdb(client, activeSerial).catch(() => []),
-                  probeMiniappGuardViaAdb(client, activeSerial).catch(() => null),
+                  probeAppGuardViaAdb(client, activeSerial).catch(() => null),
                 ]);
                 root.overview = probed.overview;
                 installedApps = adbApps;
-                agent.miniappGuard = adbGuard;
+                agent.services = adbGuard ? [adbGuard] : [];
                 const foundCompanion = installedApps.find((a) => a.appId === YDOPEN_MINIAPP_ID);
                 if (foundCompanion) {
                   miniapp = {
@@ -701,13 +710,13 @@ export class DesktopBackend {
             host: wireless.host,
             port: wireless.port,
           };
-          if (agent.reachable && agent.ssh) {
+          if (agent.reachable && agent.access) {
             this.syncPairedWirelessMetadata(wireless.deviceId, {
               label: root.overview?.hardwareModel,
-              wifiIps: [wireless.host, ...agent.ssh.wifiIps],
+              wifiIps: [wireless.host, ...agent.access.ssh.wifiIps],
               port: wireless.port,
-              hostKeyPublic: agent.ssh.hostKeyPublic ?? null,
-              hostKeyFingerprint: agent.ssh.hostKeyFingerprint,
+              hostKeyPublic: agent.access.ssh.hostKeyPublic,
+              hostKeyFingerprint: agent.access.ssh.hostKeyFingerprint,
             });
             config = readDesktopConfig(this.paths);
           }
@@ -838,14 +847,16 @@ export class DesktopBackend {
       throw new Error('无线配对要求设备端 ydopen-agent 在线；请确认设备已完成硬化并正常运行。');
     });
 
-    const [sys, initialSsh] = await Promise.all([
+    const [sys, { services }] = await Promise.all([
       agentClient.getSystemStatus(),
-      agentClient.getSshStatus(),
+      agentClient.listServices(),
     ]);
-    let ssh = initialSsh;
-    if (!ssh.running || !ssh.hostKeyPublic) {
-      ssh = await agentClient.controlSsh('enable', true);
+    // 无线连接依赖 OpenSSH，没在运行时一并启动并设为开机自启。
+    if (services.find((s) => s.id === SERVICE_SSH)?.state !== 'running') {
+      await agentClient.controlService(SERVICE_SSH, 'enable');
+      await agentClient.controlService(SERVICE_SSH, 'start');
     }
+    const { ssh } = await agentClient.getAccess();
     const hostKeyPublic = ssh.hostKeyPublic?.trim();
     if (!hostKeyPublic) {
       throw new Error(
@@ -1233,21 +1244,69 @@ export class DesktopBackend {
     return this.getSnapshot();
   }
 
-  async controlSsh(
-    action: SshControlAction,
-    enabled?: boolean,
-  ): Promise<AppSnapshot> {
+  async controlService(id: string, action: ServiceAction): Promise<AppSnapshot> {
     const session = await this.requireAgentSession();
-    const updatedSsh = await session.agentClient.controlSsh(action, enabled);
-    if (session.transport === 'wireless' && action === 'stop') {
-      await this.closeWirelessSession();
+    try {
+      await session.agentClient.controlService(id, action);
+    } catch (err) {
+      // 原厂 ADB root 模式没有 Agent，只有防清退能直接改标记文件；Agent 自己报的错不在此列。
+      const canUseAdb =
+        session.transport === 'usb' &&
+        id === SERVICE_APP_GUARD &&
+        (action === 'start' || action === 'stop') &&
+        !(await session.agentClient.getHealth().then(
+          () => true,
+          () => false,
+        ));
+      if (!canUseAdb) throw err;
+      const { client, serial } = session;
+      await this.withDeviceRootShell(client, serial, () =>
+        setAppGuardViaAdb(client, serial, action === 'start'),
+      );
       return this.getSnapshot();
     }
-    const snap = await this.getSnapshot();
-    if (snap.agent.reachable) {
-      snap.agent.ssh = updatedSsh;
+
+    if (session.transport === 'wireless') {
+      if (id === SERVICE_SSH && action === 'stop') {
+        await this.closeWirelessSession();
+      }
+      return this.getSnapshot();
     }
-    return snap;
+
+    // 改动 USB ADB 会重新枚举 USB：Agent 在响应约 250 ms 后才动手，先等连接断开再探测。
+    if (id === SERVICE_USB_ADB && action !== 'enable' && action !== 'disable') {
+      await new Promise((resolve) => setTimeout(resolve, 900));
+      let latest = await this.getSnapshot();
+      for (let i = 0; action !== 'stop' && i < 10 && !latest.agent.reachable; i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 450));
+        latest = await this.getSnapshot();
+      }
+      return latest;
+    }
+    return this.getSnapshot();
+  }
+
+  async getServiceDefinition(id: string): Promise<ServiceDefinition | null> {
+    const { agentClient } = await this.requireAgentSession();
+    return (await agentClient.getService(id)).definition ?? null;
+  }
+
+  async saveService(id: string, request: ServiceSaveRequest): Promise<AppSnapshot> {
+    const { agentClient } = await this.requireAgentSession();
+    await agentClient.saveService(id, request);
+    return this.getSnapshot();
+  }
+
+  async deleteService(id: string): Promise<AppSnapshot> {
+    const { agentClient } = await this.requireAgentSession();
+    await agentClient.deleteService(id);
+    return this.getSnapshot();
+  }
+
+  async resumeCustomServices(): Promise<AppSnapshot> {
+    const { agentClient } = await this.requireAgentSession();
+    await agentClient.resumeCustomServices();
+    return this.getSnapshot();
   }
 
   async listLocalSshPublicKeys(): Promise<LocalSshPublicKey[]> {
@@ -1406,73 +1465,6 @@ export class DesktopBackend {
 
   async openSshTerminal(host: string, port = 22): Promise<void> {
     await launchHostSshTerminal(host, port);
-  }
-
-  async controlUsb(req: UsbControlRequest): Promise<AppSnapshot> {
-    const session = await this.requireAgentSession();
-    const updatedUsb = await session.agentClient.controlUsb(req);
-
-    if (session.transport === 'wireless') {
-      const snap = await this.getSnapshot();
-      if (snap.agent.reachable) {
-        snap.agent.usb = updatedUsb;
-      }
-      return snap;
-    }
-
-    // Stopping live USB ADB intentionally drops the wired ADB transport ~250ms later.
-    if (req.action === 'adb_stop' || req.action === 'adb_disable') {
-      await new Promise((resolve) => setTimeout(resolve, 900));
-      return this.getSnapshot();
-    }
-
-    // If ConfigFS is actively rebinding UDC to bring ADB up, poll across the USB re-enumeration
-    // window instead of failing mid-reset when `adb forward` briefly drops.
-    if (
-      updatedUsb.adbReconciling ||
-      req.action === 'adb_start' ||
-      req.action === 'adb_enable'
-    ) {
-      let latest = await this.getSnapshot();
-      for (let attempt = 0; attempt < 10 && !latest.agent.reachable; attempt += 1) {
-        await new Promise((resolve) => setTimeout(resolve, 450));
-        latest = await this.getSnapshot();
-      }
-      if (latest.agent.reachable && !latest.agent.usb) {
-        latest.agent.usb = updatedUsb;
-      }
-      return latest;
-    }
-
-    const snap = await this.getSnapshot();
-    if (snap.agent.reachable) {
-      snap.agent.usb = snap.agent.usb ?? updatedUsb;
-      if (updatedUsb.adbRunning) {
-        snap.root.authenticated = true;
-        snap.root.identity = 'uid=0(root)';
-      }
-    }
-    return snap;
-  }
-
-  async controlMiniappGuard(action: MiniappGuardControlAction): Promise<AppSnapshot> {
-    const session = await this.requireAgentSession();
-    try {
-      const updated = await session.agentClient.controlMiniappGuard(action);
-      const snap = await this.getSnapshot();
-      if (snap.agent.reachable) {
-        snap.agent.miniappGuard = updated;
-      }
-      return snap;
-    } catch (err) {
-      if (session.transport === 'wireless') throw err;
-      const { client, serial } = session;
-      const desiredActive = action === 'start' || action === 'enable';
-      await this.withDeviceRootShell(client, serial, () =>
-        setMiniappGuardViaAdb(client, serial, desiredActive),
-      );
-      return this.getSnapshot();
-    }
   }
 
   async listInstalledApps(): Promise<InstalledMiniappSummary[]> {
@@ -2432,7 +2424,7 @@ export class DesktopBackend {
     try {
       return await session.agentClient.readDeviceLog(req);
     } catch (err) {
-      if (session.transport === 'wireless') throw err;
+      if (session.transport === 'wireless' || isServiceLog(req.source)) throw err;
       const { client, serial } = session;
       return this.withDeviceRootShell(client, serial, async () => {
         const maxBytes = Math.min(Math.max(req.maxBytes ?? 65536, 1024), 262144);
@@ -2532,14 +2524,14 @@ export class DesktopBackend {
   }
 
   async clearDeviceLog(source: ClearableDeviceLogSource): Promise<DeviceLogReadResult> {
-    if (source !== 'agent' && source !== 'sshd') {
-      throw new Error(`安全限制：仅支持清空 agent 或 sshd 日志（拒绝 ${String(source)}）`);
+    if (source !== 'agent' && source !== 'sshd' && !isServiceLog(source)) {
+      throw new Error(`安全限制：不支持清空 ${String(source)} 日志`);
     }
     const session = await this.requireAgentSession();
     try {
       return await session.agentClient.clearDeviceLog(source);
     } catch (err) {
-      if (session.transport === 'wireless') throw err;
+      if (session.transport === 'wireless' || isServiceLog(source)) throw err;
       const { client, serial } = session;
       const fileName = source === 'agent' ? 'ydopen-agent.log' : 'sshd.log';
       await this.withDeviceRootShell(client, serial, async () => {

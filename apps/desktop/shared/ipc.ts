@@ -445,46 +445,81 @@ export interface HardPersistenceFlashResult {
   };
 }
 
-export type SshControlAction = 'start' | 'stop' | 'enable' | 'disable' | 'autostart';
+export const SERVICE_ACTIONS = ['start', 'stop', 'restart', 'enable', 'disable'] as const;
+export type ServiceAction = (typeof SERVICE_ACTIONS)[number];
 
-export interface SshServiceSummary {
-  /** Authoritative persistent system-service switch (auto-start + supervision on cold boot). */
+export type ServiceState =
+  | 'stopped'
+  | 'starting'
+  | 'running'
+  | 'stopping'
+  | 'waiting'
+  | 'backoff'
+  | 'failed';
+
+/** 内置服务的固定 id；列表展示不依赖它们，只有断线保护等专属逻辑会用到。 */
+export const SERVICE_SSH = 'ssh';
+export const SERVICE_USB_ADB = 'usb-adb';
+export const SERVICE_APP_GUARD = 'app-guard';
+
+/** 词典笔上的一个服务，语义见 `docs/system-services.md` 第 3 节。 */
+export interface ServiceSummary {
+  id: string;
+  kind: 'builtin' | 'custom';
+  name: string;
+  description: string;
+  /** 开机自启，与当前是否运行无关。 */
   enabled: boolean;
-  /** Authoritative live service switch (`service start/stop` desired state). */
+  /** 现在是否应该运行；实际情况见 `state`。 */
   active: boolean;
-  /** Legacy alias of `enabled`. */
-  autostart: boolean;
-  /** Observed live `sshd` master listener state. */
-  running: boolean;
-  /** True while observed `running` is converging toward `active`. */
-  reconciling?: boolean;
+  state: ServiceState;
   pid: number | null;
-  port: number;
-  hostKeyFingerprint: string | null;
-  hostKeyPublic?: string | null;
-  authorizedKeysCount?: number;
-  wifiIps: string[];
-  lastError?: string | null;
+  uptimeSec: number | null;
+  detail: string | null;
+  lastError: string | null;
+  /** 以下三项只对自定义服务有意义。 */
+  restarts: number;
+  lastExit: { reason: string; at: number } | null;
+  /** 运行中的进程仍在用修改前的定义。 */
+  needsRestart: boolean;
 }
 
-export interface UsbServiceSummary {
-  /** Authoritative persistent system-service switch for USB ADB (`ydopen-adbd`). */
-  adbEnabled: boolean;
-  /** Authoritative live service switch (`service start/stop`) for USB ADB. */
-  adbActive: boolean;
-  /** Legacy alias of `adbEnabled`. */
-  adbAutostart: boolean;
-  /** Observed `ydopen-adbd` process state. */
-  adbRunning: boolean;
-  /** Observed `/tmp/.usb_config` state. */
-  adbEnabledInConfig: boolean;
-  /** Observed physical USB VBUS / UDC cable attachment state. */
-  usbAttached: boolean;
-  /** True while USB gadget ConfigFS is converging toward `adbActive`. */
-  adbReconciling?: boolean;
-  /** Number of currently authorized RSA-2048 ADB public keys (writable + read-only fallback). */
-  adbKeysCount?: number;
-  lastError?: string | null;
+export const SERVICE_RESTART_POLICIES = ['never', 'on-failure', 'always'] as const;
+export type ServiceRestartPolicy = (typeof SERVICE_RESTART_POLICIES)[number];
+
+/** 自定义服务的定义，字段含义与校验规则见 `docs/system-services.md` 第 3.2 节。 */
+export interface ServiceDefinition {
+  schema: 1;
+  name: string;
+  description: string;
+  /** 直接执行的程序与参数，不经过 shell。 */
+  exec: string[];
+  workingDirectory: string | null;
+  environment: Record<string, string>;
+  restart: ServiceRestartPolicy;
+  stopTimeoutSec: number;
+}
+
+export interface ServiceSaveRequest {
+  definition: ServiceDefinition;
+  /** 已有同名服务时报错，而不是替换它。 */
+  createOnly: boolean;
+  makeExecutable: boolean;
+}
+
+/** `bootGuard`：连续多次开机未能稳定；`fallbackAgent`：运行的是只读保底版 Agent。 */
+export type CustomServicesPauseReason = 'bootGuard' | 'fallbackAgent';
+
+/** 谁能连上这支笔，与服务是否在运行无关。 */
+export interface DeviceAccessSummary {
+  ssh: {
+    port: number;
+    wifiIps: string[];
+    hostKeyFingerprint: string | null;
+    hostKeyPublic: string | null;
+    authorizedKeysCount: number;
+  };
+  adb: { authorizedKeysCount: number };
 }
 
 export interface AdbAuthorizedKeyEntry {
@@ -508,32 +543,6 @@ export interface LocalAdbPublicKey {
   keyPreview: string;
 }
 
-export type UsbControlAction =
-  | 'adb_start'
-  | 'adb_stop'
-  | 'adb_service_enable'
-  | 'adb_service_disable'
-  | 'adb_enable'
-  | 'adb_disable'
-  | 'adb_autostart';
-
-export interface UsbControlRequest {
-  action: UsbControlAction;
-  enabled?: boolean;
-}
-
-export type MiniappGuardControlAction = 'start' | 'stop' | 'enable' | 'disable';
-
-export interface MiniappGuardSummary {
-  /** Authoritative persistent system-service switch (`enabled` on cold boot + supervised). */
-  enabled: boolean;
-  /** Authoritative live service switch (`service start/stop` desired state). */
-  active: boolean;
-  /** Observed `/userdata/.disable_app_whitelist_clean` presence on disk. */
-  flagPresent: boolean;
-  lastError?: string | null;
-}
-
 export type AgentRunningFrom = 'userdisk' | 'rootfs-fallback' | 'custom';
 
 export interface AgentLiveSummary {
@@ -545,9 +554,11 @@ export interface AgentLiveSummary {
   recipeRev: number | null;
   pid: number | null;
   uptimeSec: number | null;
-  ssh: SshServiceSummary | null;
-  usb: UsbServiceSummary | null;
-  miniappGuard: MiniappGuardSummary | null;
+  /** Agent 离线时为空；原厂 ADB root 模式下只含防清退一项。 */
+  services: ServiceSummary[];
+  /** 自定义服务为什么没有启动；正常时为 null。 */
+  customServicesPaused: CustomServicesPauseReason | null;
+  access: DeviceAccessSummary | null;
   appsCount: number;
 }
 
@@ -631,8 +642,9 @@ export interface ScreenInputResponse {
   screenAwake: boolean;
 }
 
-export type DeviceLogSource = 'agent' | 'sshd' | 'miniapp' | 'ota';
-export type ClearableDeviceLogSource = 'agent' | 'sshd';
+export type ServiceLogSource = `service:${string}`;
+export type DeviceLogSource = 'agent' | 'sshd' | 'miniapp' | 'ota' | ServiceLogSource;
+export type ClearableDeviceLogSource = 'agent' | 'sshd' | ServiceLogSource;
 
 export interface DeviceLogReadRequest {
   source: DeviceLogSource;
@@ -1080,18 +1092,22 @@ export interface YdopenDesktopApi {
   rollbackSlotSelection(): Promise<AppSnapshot>;
   hotUpdateAgent(customBinaryPath?: string): Promise<AppSnapshot>;
   pickAndHotUpdateAgent(): Promise<{ updated: boolean; snapshot: AppSnapshot }>;
-  controlSsh(action: SshControlAction, enabled?: boolean): Promise<AppSnapshot>;
+  controlService(id: string, action: ServiceAction): Promise<AppSnapshot>;
+  /** 定义文件损坏时为 null。 */
+  getServiceDefinition(id: string): Promise<ServiceDefinition | null>;
+  saveService(id: string, request: ServiceSaveRequest): Promise<AppSnapshot>;
+  deleteService(id: string): Promise<AppSnapshot>;
+  /** 解除开机保护，并启动设为开机自启的自定义服务。 */
+  resumeCustomServices(): Promise<AppSnapshot>;
   listLocalSshPublicKeys(): Promise<LocalSshPublicKey[]>;
   listDeviceSshKeys(): Promise<SshAuthorizedKeyEntry[]>;
   addDeviceSshKey(publicKey: string): Promise<SshAuthorizedKeyEntry[]>;
   removeDeviceSshKey(keyId: string): Promise<SshAuthorizedKeyEntry[]>;
   openSshTerminal(host: string, port?: number): Promise<void>;
-  controlUsb(req: UsbControlRequest): Promise<AppSnapshot>;
   listLocalAdbPublicKeys(): Promise<LocalAdbPublicKey[]>;
   listDeviceAdbKeys(): Promise<AdbAuthorizedKeysSnapshot>;
   addDeviceAdbKey(publicKey: string): Promise<AdbAuthorizedKeysSnapshot>;
   removeDeviceAdbKey(publicKey: string): Promise<AdbAuthorizedKeysSnapshot>;
-  controlMiniappGuard(action: MiniappGuardControlAction): Promise<AppSnapshot>;
   listInstalledApps(): Promise<InstalledMiniappSummary[]>;
   pickAndInstallAmr(
     launchAfterInstall?: boolean,

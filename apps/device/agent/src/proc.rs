@@ -31,6 +31,8 @@ pub trait CommandDaemonExt {
     /// Detaches stdio to `/dev/null` and forces `FD_CLOEXEC` on all inherited descriptors >= 3
     /// so long-lived daemons (`sshd`, `adbd`) never hold the agent's listening socket or log FDs.
     fn isolate_daemon_fds(&mut self) -> &mut Self;
+    /// Makes the process lead a new session and process group, away from the agent's.
+    fn start_new_session(&mut self) -> &mut Self;
 }
 
 #[cfg(unix)]
@@ -70,6 +72,16 @@ impl CommandDaemonExt for Command {
             .stdout(Stdio::null())
             .stderr(Stdio::null());
         apply_cloexec_pre_exec(self);
+        self
+    }
+
+    fn start_new_session(&mut self) -> &mut Self {
+        unsafe {
+            self.pre_exec(|| match libc::setsid() {
+                -1 => Err(io::Error::last_os_error()),
+                _ => Ok(()),
+            });
+        }
         self
     }
 }
@@ -122,6 +134,54 @@ fn wait_timeout(child: &mut Child, timeout: Duration) -> io::Result<ExitStatus> 
         }
         thread::sleep(POLL_INTERVAL);
     }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct ProcessStat {
+    state: char,
+    pub pgrp: i32,
+    /// Clock ticks since boot. Together with the pid this identifies a process.
+    pub start_ticks: u64,
+}
+
+impl ProcessStat {
+    /// `comm` may contain spaces and `)`.
+    fn parse(stat: &str) -> Option<Self> {
+        let mut fields = stat[stat.rfind(')')? + 1..].split_whitespace();
+        Some(Self {
+            state: fields.next()?.chars().next()?,
+            pgrp: fields.nth(1)?.parse().ok()?,
+            start_ticks: fields.nth(16)?.parse().ok()?,
+        })
+    }
+
+    pub fn is_zombie(&self) -> bool {
+        matches!(self.state, 'Z' | 'X')
+    }
+}
+
+pub fn process_stat(pid: i32) -> Option<ProcessStat> {
+    ProcessStat::parse(&std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?)
+}
+
+pub fn all_pids() -> impl Iterator<Item = i32> {
+    std::fs::read_dir("/proc")
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse().ok())
+}
+
+/// How long a process has been running, or None if it is gone.
+pub fn process_uptime_sec(pid: u32) -> Option<u64> {
+    let stat = process_stat(pid as i32)?;
+    let uptime = std::fs::read_to_string("/proc/uptime").ok()?;
+    let boot_sec: f64 = uptime.split_whitespace().next()?.parse().ok()?;
+    let ticks_per_sec = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
+    if ticks_per_sec <= 0 {
+        return None;
+    }
+    let started_sec = stat.start_ticks as f64 / ticks_per_sec as f64;
+    Some((boot_sec - started_sec).max(0.0) as u64)
 }
 
 struct PipeReader {
@@ -242,5 +302,15 @@ mod tests {
             );
             thread::sleep(Duration::from_millis(20));
         }
+    }
+
+    #[test]
+    fn reads_process_stat_after_a_hostile_process_name() {
+        let stat = "42 (a) b (c) S 1 42 42 0 -1 4194560 1 2 3 4 5 6 7 8 20 0 1 0 98765 1000 2";
+        let parsed = ProcessStat::parse(stat).unwrap();
+        assert_eq!((parsed.pgrp, parsed.start_ticks), (42, 98765));
+        assert!(!parsed.is_zombie());
+        assert_eq!(ProcessStat::parse("42 (x) S 1"), None);
+        assert_eq!(ProcessStat::parse(""), None);
     }
 }

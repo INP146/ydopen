@@ -7,7 +7,7 @@
 1. **源数据（丢了无法找回，只能无损保留或由迁移步骤转换格式）**
    - **`$YDOPEN_HOME/backups/<备份目录>/`**：从真机导出的原厂全量母盘（12 个前置引导/参数分区 + 原厂 `system.erofs`）、由离线 OTA 升级工作流合成的新版原厂全量母盘（清单内附可选 `otaSource` 溯源元数据，记录基线母盘、升级包链与是否含更新 `boot` 镜像）与日常 `userdata.tar.gz` 快照及 `backup-manifest.json`。设备一旦双槽都刷入魔改镜像，本地备份就是**唯一的原厂分区来源**，任何版本升级都严禁改写或删除备份镜像字节，清单格式升级必须向后兼容旧版 `backup-manifest.json`。
    - **`$YDOPEN_HOME/config.json` 与托管密钥（`adb/`、`ssh/`）**：用户设备选择（`selectedSerial`）、自定义 ADB 路径（`customAdbPath`）、黄金母盘关联（`verifiedBackupDir`）、默认备份目录（`defaultBackupParentDir`）、外观主题偏好（`themeMode`）、已配对无线设备列表（`wirelessDevices`，含固定主机公钥与最近 IP），以及桌面端托管的 ADB RSA 密钥（`adb/`）与无线隧道专用 Ed25519 密钥（`ssh/tunnel_ed25519*`，若丢失需通过 USB 重新配对）。
-   - **设备端 `/userdisk/ydopen/config/`**：词典笔上的 `services.json`（OpenSSH / USB ADB / 自制应用防清退三项持久化系统服务开关）、`ssh/authorized_keys`、SSH 主机密钥（变了会导致用户电脑 `known_hosts` 报警）及 `usb/`（含 `ydopen-adbd` 授权公钥）配置。
+   - **设备端 `/userdisk/ydopen/config/`**：词典笔上的 `services.json`（全部系统服务的开机自启开关）、`services.d/<id>.json`（用户自定义服务的定义）、`services-boot.json`（开机保护记录，丢失无影响）、`ssh/authorized_keys`、SSH 主机密钥（变了会导致用户电脑 `known_hosts` 报警）及 `usb/`（含 `ydopen-adbd` 授权公钥）配置。
 2. **派生数据（可从源数据或内置资源重新生成，不做复杂格式迁移，必要时直接重建或热替换）**
    - **`$YDOPEN_HOME/images/<镜像目录>/`**：由「原厂全量母盘 + `ModRecipe`」纯净派生的魔改 `system.erofs` 与 `image-manifest.json`（配方升级时从原厂母盘重新派生新镜像即可）。
    - **`$YDOPEN_HOME/ota-packages/`**：在线取包下载的官方更新包（`<版本>-<MD5>.img`）与未完成的 `.part` 续传文件，合成完成后即可删除（桌面端「备份与镜像」弹层可查看和删除）；目录即唯一来源，不另存索引，包地址不落盘。
@@ -30,7 +30,7 @@
 设备端不跑桌面端的迁移链，靠两条简洁规则保证跨版本平滑演进：
 
 - **`/etc/ydopen-release`（只读槽键值文本）**：采用行级 `key=value` 纯文本，解析器忽略未知键、缺失的新键按默认值处理，使新版 `ydopen-agent` 与桌面端总能读懂早期配方刷出的只读槽。
-- **`/userdisk/ydopen/config/`**：三项系统服务持久化开关统一存于带 `schema` 字段的 `/userdisk/ydopen/config/services.json`（通过字段默认值容忍缺失新键，并兼容读取旧版 `ssh/autostart`、`usb/adb_autostart` 单文件开关；运行期临时状态存于 `/run/ydopen/services-runtime.json`，重启自动清空），SSH 配置为标准 OpenSSH `sshd_config` 与 `authorized_keys`；`ydopen-agent` 读取失败或遇到配置损坏时，一律回退救援安全默认值与内存 `/run/ydopen/` 内置保底配置，绝不因旧配置格式异常而导致 SSH/USB 失联。
+- **`/userdisk/ydopen/config/`**：系统服务的开机自启开关统一存于带 `schema` 字段的 `/userdisk/ydopen/config/services.json`（字段与默认值见 [system-services.md](system-services.md) 第 3.3 节；运行期临时状态存于 `/run/ydopen/services-runtime.json`，重启自动清空），SSH 配置为标准 OpenSSH `sshd_config` 与 `authorized_keys`；`ydopen-agent` 读取失败或遇到配置损坏时，一律回退救援安全默认值与内存 `/run/ydopen/` 内置保底配置，绝不因旧配置格式异常而导致 SSH/USB 失联。
 
 ## 兜底检查（首次公开发版前落地）
 
