@@ -71,7 +71,7 @@
 对应实现：[apps/desktop/electron/adbClient.ts](../apps/desktop/electron/adbClient.ts)、[apps/desktop/electron/deviceProbe.ts](../apps/desktop/electron/deviceProbe.ts)。
 
 1. **前置权限要求**：
-   - 未硬化的原厂设备如需进行全量分区备份与系统初始化刷写，需由用户自行通过合法途径取得当前 USB 会话的原厂 **ADB root（`uid=0`）** 权限。
+   - 未硬化的原厂设备如需进行全量分区备份与系统初始化刷写，使用前需由用户**自行通过合法途径取得当前 USB 会话的 `adb shell`（`uid=0`）权限**（本项目不内置提权逻辑）。
    - 已完成硬化的设备日常通过 `ydopen-agent`（`127.0.0.1:19461`）通信；若 `ydopen-agent` 临时离线，则自动切入由设备端 `ydopen-adbd`（RSA-2048 公钥认证）提供的 **`ydopen-adbd` root** 维护通道，并与原厂 ADB root 共用同一套底层备份/刷写台逻辑。
 2. **macOS 的 `ADB_LIBUSB=1`**：macOS 下 ADB 默认走 Apple 原生 IOKit USB 后端，连词典笔时会崩溃；设置环境变量 `ADB_LIBUSB=1` 切换到 libusb 后端即可稳定连接（纯主机端兼容开关，与设备认证无关）。
 3. **免鉴权 `adb pull` 前置只读探路**：`adb pull`（`sync:` 文件拉取协议）无需 `adb shell` root 即可只读读取 `/Version`、`/proc/device-tree/model` 与 `/etc/ydopen-release`，用于在等待 ADB root 期间零副作用识别设备型号、系统版本与硬化状态。
