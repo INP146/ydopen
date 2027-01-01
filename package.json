@@ -1,0 +1,31 @@
+{
+  "name": "ydopen-workspace",
+  "private": true,
+  "workspaces": [
+    "apps/desktop"
+  ],
+  "scripts": {
+    "predev": "node scripts/check-env.mjs",
+    "dev": "npm --workspace @ydopen/desktop run dev",
+    "build:device": "sh scripts/build-device-bins.sh",
+    "build:miniapp": "npx tsx scripts/build-miniapp.ts",
+    "build:hpatchz": "npx tsx scripts/build-hpatchz.ts",
+    "build:assets": "npm run build:device && npm run build:miniapp && npm run build:hpatchz",
+    "build": "npm --workspace @ydopen/desktop run build",
+    "prepreview": "node scripts/check-env.mjs",
+    "preview": "npm --workspace @ydopen/desktop run preview",
+    "preydopen": "node scripts/check-env.mjs",
+    "ydopen": "npm --workspace @ydopen/desktop run ydopen --",
+    "typecheck": "npm --workspace @ydopen/desktop run typecheck",
+    "test": "npm --workspace @ydopen/desktop run test",
+    "check": "npm --workspace @ydopen/desktop run check",
+    "setup:hooks": "git config core.hooksPath .githooks"
+  },
+  "allowScripts": {
+    "electron": true,
+    "esbuild": false,
+    "fsevents": false,
+    "ssh2": false,
+    "cpu-features": false
+  }
+}

@@ -1,0 +1,58 @@
+#!/bin/sh
+# 轻量文档同步提醒钩子（仅提示，永不阻断提交）。
+# 启用方式：npm run setup:hooks（或 git config core.hooksPath .githooks）
+
+staged="$(git diff --cached --name-only --diff-filter=ACMRD 2>/dev/null || true)"
+[ -n "$staged" ] || exit 0
+
+# 本次已包含任意 Markdown 文档改动，直接放行
+if printf '%s\n' "$staged" | grep -q '\.md$'; then
+    exit 0
+fi
+
+# 过滤出可能影响行为或结构的源码改动（跳过纯测试文件）
+code_files="$(printf '%s\n' "$staged" | grep -E '^(apps|scripts|toolchains)/' | grep -vE '(\.test\.tsx?$|/tests/)' || true)"
+[ -n "$code_files" ] || exit 0
+
+hints=""
+add_hint() {
+    case "$hints" in
+        *"$1"*) ;;
+        *) hints="${hints}  - $1
+" ;;
+    esac
+}
+
+if printf '%s\n' "$code_files" | grep -q '^apps/desktop/src/'; then
+    add_hint "桌面端界面/模块有变动 → 检查 docs/architecture.md（第 6 节）与 README.md"
+fi
+
+if printf '%s\n' "$code_files" | grep -qE '(configStore\.ts|paths\.ts|backupService\.ts|hardPersistenceService\.ts|services\.rs)$'; then
+    add_hint "配置或持久化存储有变动 → 检查 docs/data-versioning.md 与 docs/architecture.md"
+fi
+
+if printf '%s\n' "$code_files" | grep -qE '^apps/desktop/(electron|shared)/'; then
+    add_hint "主进程/共享契约有变动 → 检查 AGENTS.md 与 docs/architecture.md"
+fi
+
+if printf '%s\n' "$code_files" | grep -q '^apps/device/agent/src/'; then
+    add_hint "设备端 ydopen-agent 有变动 → 检查 AGENTS.md 与 docs/architecture.md"
+fi
+
+if printf '%s\n' "$code_files" | grep -qE '^(apps/device/miniapp/|toolchains/quickjs/|scripts/build-miniapp\.ts)'; then
+    add_hint "Falcon miniapp 或编译链有变动 → 检查 docs/falcon-miniapp.md"
+fi
+
+if printf '%s\n' "$code_files" | grep -qE '^(scripts/|toolchains/)'; then
+    add_hint "构建脚本或工具链有变动 → 检查 AGENTS.md 与 README.md"
+fi
+
+cat >&2 <<EOF
+
+[ydopen pre-commit 提醒] 暂存区包含代码改动，但未附带任何文档（*.md）更新：
+${hints}  - 若顺手填掉了已知缺口，请同步清理 docs/TODO.md 对应条目
+（如仅为不影响文档描述的内部小修复可忽略；本提示不阻断提交）
+
+EOF
+
+exit 0

@@ -1,0 +1,48 @@
+{
+  "name": "@ydopen/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./out/main/main.js",
+  "scripts": {
+    "predev": "node ../../scripts/check-env.mjs",
+    "dev": "electron-vite dev --watch",
+    "build": "electron-vite build",
+    "prepreview": "node ../../scripts/check-env.mjs",
+    "preview": "electron-vite preview",
+    "preydopen": "node ../../scripts/check-env.mjs",
+    "ydopen": "tsx electron/cli.ts",
+    "typecheck": "tsc -b",
+    "test": "vitest run",
+    "check": "npm run typecheck && npm run test"
+  },
+  "dependencies": {
+    "ssh2": "2.0.0",
+    "yauzl": "3.4.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "4.3.5",
+    "@types/node": "26.6.12",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@types/ssh2": "1.15.6",
+    "@types/yauzl": "3.4.0",
+    "@vitejs/plugin-react": "6.4.0",
+    "class-variance-authority": "0.7.1",
+    "clsx": "2.1.1",
+    "electron": "45.8.2",
+    "electron-vite": "6.0.0",
+    "lucide-react": "1.96.0",
+    "radix-ui": "1.10.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "sonner": "2.0.8",
+    "tailwind-merge": "3.7.3",
+    "tailwindcss": "4.3.5",
+    "tsx": "4.23.16",
+    "typescript": "7.1.2",
+    "vite": "8.4.6",
+    "vitest": "5.1.2"
+  }
+}

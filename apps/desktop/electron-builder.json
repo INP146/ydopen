@@ -1,0 +1,47 @@
+{
+  "appId": "dev.ydopen.desktop",
+  "productName": "Ydopen",
+  "directories": {
+    "output": "../../dist/desktop"
+  },
+  "files": [
+    "out/**/*",
+    "package.json"
+  ],
+  "extraResources": [
+    {
+      "from": "resources/device-bin",
+      "to": "device-bin",
+      "filter": ["**/*"]
+    },
+    {
+      "from": "resources/miniapp",
+      "to": "miniapp",
+      "filter": ["*.amr"]
+    },
+    {
+      "from": "resources/quickjs",
+      "to": "quickjs",
+      "filter": ["**/*"]
+    },
+    {
+      "from": "../../LICENSE",
+      "to": "LICENSE"
+    },
+    {
+      "from": "../../THIRD_PARTY_NOTICES.md",
+      "to": "THIRD_PARTY_NOTICES.md"
+    }
+  ],
+  "mac": {
+    "category": "public.app-category.developer-tools",
+    "target": ["dmg", "zip"]
+  },
+  "win": {
+    "target": ["nsis", "zip"]
+  },
+  "linux": {
+    "category": "Development",
+    "target": ["AppImage", "tar.gz"]
+  }
+}

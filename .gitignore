@@ -1,0 +1,27 @@
+# Detached personal miscellany; no project reads, writes, or dependencies.
+/.local/
+
+# Generated build outputs, packages, and verification reports.
+/dist/
+
+# Reproducible dev runtime & isolated home directory.
+/.dev/
+
+# Desktop dependencies; compiled files and captures go under dist/.
+node_modules
+/apps/desktop/out/
+/apps/desktop/resources/device-bin/
+/apps/desktop/resources/miniapp/
+/apps/desktop/resources/quickjs/
+/apps/desktop/resources/hpatchz/
+/apps/device/agent/target/
+*.tsbuildinfo
+
+# Prevent accidental commits if the former scratch locations are recreated.
+/work/
+/outputs/
+
+# Local environment and macOS metadata.
+.env
+.env.*
+.DS_Store

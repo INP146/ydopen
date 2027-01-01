@@ -1,0 +1,36 @@
+FROM alpine:3.20 AS builder
+
+ARG EROFS_UTILS_VERSION=1.7.1
+
+RUN apk add --no-cache \
+    autoconf \
+    automake \
+    build-base \
+    curl \
+    libtool \
+    linux-headers \
+    pkgconfig \
+    util-linux-dev \
+    util-linux-static \
+    zlib-dev \
+    zlib-static
+
+WORKDIR /build
+RUN curl -fsSL "https://git.kernel.org/pub/scm/linux/kernel/git/xiang/erofs-utils.git/snapshot/erofs-utils-${EROFS_UTILS_VERSION}.tar.gz" \
+    | tar -xz --strip-components=1
+
+RUN ./autogen.sh \
+    && ./configure \
+        --disable-lz4 \
+        --disable-lzma \
+        --disable-fuse \
+        --disable-selinux \
+        --disable-multithreading \
+        CFLAGS="-O2" \
+    && make -j"$(nproc)" -C lib \
+    && make -j"$(nproc)" -C mkfs mkfs.erofs LDFLAGS="-all-static" \
+    && strip mkfs/mkfs.erofs \
+    && ! readelf -l mkfs/mkfs.erofs | grep -q INTERP
+
+FROM scratch AS export
+COPY --from=builder /build/mkfs/mkfs.erofs /mkfs.erofs

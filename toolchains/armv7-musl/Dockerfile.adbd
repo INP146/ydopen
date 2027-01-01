@@ -1,0 +1,55 @@
+FROM alpine:3.20 AS builder
+
+ARG ANDROID_TOOLS_VERSION=4.2.2+git20130218
+ARG ANDROID_TOOLS_ORIG_SHA256=9bfba987e1351b12aa983787b9ae4424ab752e9e646d8e93771538dc1e5d932f
+ARG ANDROID_TOOLS_DEBIAN_SHA256=73c3078de3e44d8a3cadf7a360863c63155d9d558c2f0933cf38ad901a3f5998
+
+RUN apk add --no-cache \
+    build-base \
+    curl \
+    linux-headers \
+    patch \
+    tar \
+    xz \
+    zlib-dev \
+    zlib-static
+
+WORKDIR /build
+
+RUN curl -fsSL -o orig.tar.xz \
+      "https://launchpad.net/ubuntu/+archive/primary/+files/android-tools_${ANDROID_TOOLS_VERSION}.orig.tar.xz" \
+    && curl -fsSL -o debian.tar.gz \
+      "https://launchpad.net/ubuntu/+archive/primary/+files/android-tools_${ANDROID_TOOLS_VERSION}-3ubuntu41.debian.tar.gz" \
+    && echo "${ANDROID_TOOLS_ORIG_SHA256}  orig.tar.xz" | sha256sum -c - \
+    && echo "${ANDROID_TOOLS_DEBIAN_SHA256}  debian.tar.gz" | sha256sum -c - \
+    && tar -xf orig.tar.xz --strip-components=1 \
+    && tar -xf debian.tar.gz \
+    && rm -f orig.tar.xz debian.tar.gz
+
+COPY adbd/patches /patches/buildroot
+COPY adbd/ydopen-adbd.patch /patches/ydopen-adbd.patch
+COPY adbd/ydopen_rsa_verify.c /build/core/adbd/ydopen_rsa_verify.c
+
+RUN for p in $(cat debian/patches/series); do \
+      patch -p1 -s < "debian/patches/${p}"; \
+    done \
+    && for p in /patches/buildroot/*.patch; do \
+      patch -p1 -s < "${p}"; \
+    done \
+    && patch -p1 -s < /patches/ydopen-adbd.patch
+
+RUN mkdir -p /build/out /build/compat/sys \
+    && printf '#ifndef _COMPAT_SYS_CDEFS_H\n#define _COMPAT_SYS_CDEFS_H\n#ifdef __cplusplus\n#define __BEGIN_DECLS extern "C" {\n#define __END_DECLS }\n#else\n#define __BEGIN_DECLS\n#define __END_DECLS\n#endif\n#ifndef __P\n#define __P(args) args\n#endif\n#ifndef __THROW\n#define __THROW\n#endif\n#endif\n' > /build/compat/sys/cdefs.h \
+    && make -j"$(nproc)" \
+      SRCDIR=/build \
+      -C /build/out \
+      -f /build/debian/makefiles/adbd.mk \
+      CFLAGS="-O2 -I/build/compat" \
+      LDFLAGS="-static" \
+    && mv /build/out/adbd /build/out/ydopen-adbd \
+    && strip /build/out/ydopen-adbd \
+    && ! readelf -l /build/out/ydopen-adbd | grep -q INTERP \
+    && /build/out/ydopen-adbd --version
+
+FROM scratch AS export
+COPY --from=builder /build/out/ydopen-adbd /ydopen-adbd
