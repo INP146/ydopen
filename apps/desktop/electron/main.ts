@@ -84,12 +84,23 @@ protocol.registerSchemesAsPrivileged([
       corsEnabled: true,
     },
   },
+  {
+    scheme: 'ydopen-appicon',
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true,
+    },
+  },
 ]);
 
 const photoCacheDir = path.join(ydopenPaths.electronDir, 'photo-cache');
 const audioCacheDir = path.join(ydopenPaths.electronDir, 'audio-cache');
+const appIconCacheDir = path.join(ydopenPaths.electronDir, 'appicon-cache');
 const inFlightPhotoFetches = new Map<string, Promise<Buffer>>();
 const inFlightAudioFetches = new Map<string, Promise<string>>();
+const inFlightAppIconFetches = new Map<string, Promise<{ buffer: Buffer; mimeType: string } | null>>();
 const photoDownloadWaiters: Array<() => void> = [];
 let activePhotoDownloads = 0;
 const MAX_CONCURRENT_PHOTO_DOWNLOADS = 4;
@@ -214,6 +225,91 @@ function registerPhotoProtocol(): void {
         headers: {
           'Content-Type': mimeType,
           'Cache-Control': 'public, max-age=3600',
+        },
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return new Response(msg, { status: 404 });
+    }
+  });
+}
+
+async function ensureCachedAppIcon(
+  cacheKey: string,
+  appId: string,
+): Promise<{ buffer: Buffer; mimeType: string } | null> {
+  await fs.promises.mkdir(appIconCacheDir, { recursive: true });
+  const dataFile = path.join(appIconCacheDir, `${cacheKey}.img`);
+  const metaFile = path.join(appIconCacheDir, `${cacheKey}.mime`);
+  const missingFile = path.join(appIconCacheDir, `${cacheKey}.missing`);
+
+  try {
+    await fs.promises.access(missingFile);
+    return null;
+  } catch {
+    // not marked missing
+  }
+
+  try {
+    const [buffer, mimeType] = await Promise.all([
+      fs.promises.readFile(dataFile),
+      fs.promises.readFile(metaFile, 'utf8'),
+    ]);
+    if (buffer.byteLength > 0 && mimeType.trim()) {
+      return { buffer, mimeType: mimeType.trim() };
+    }
+  } catch {
+    // cache miss
+  }
+
+  let pending = inFlightAppIconFetches.get(cacheKey);
+  if (!pending) {
+    pending = withPhotoDownloadSlot(async () => {
+      try {
+        const fetched = await backend.readMiniappIconBuffer(appId);
+        if (!fetched) {
+          await fs.promises.writeFile(missingFile, '1').catch(() => undefined);
+          return null;
+        }
+        await Promise.all([
+          fs.promises.writeFile(dataFile, fetched.buffer),
+          fs.promises.writeFile(metaFile, fetched.mimeType, 'utf8'),
+        ]);
+        return fetched;
+      } finally {
+        inFlightAppIconFetches.delete(cacheKey);
+      }
+    });
+    inFlightAppIconFetches.set(cacheKey, pending);
+  }
+  return pending;
+}
+
+function registerAppIconProtocol(): void {
+  protocol.handle('ydopen-appicon', async (request) => {
+    try {
+      const parsed = new URL(request.url);
+      const appId = (parsed.searchParams.get('appId') ?? '').trim();
+      const version = (parsed.searchParams.get('version') ?? '0').trim();
+      const serial = (parsed.searchParams.get('serial') ?? 'default').trim();
+      if (!appId || !/^[a-zA-Z0-9_-]+$/.test(appId)) {
+        return new Response('invalid appId', { status: 400 });
+      }
+      const cacheKey = crypto
+        .createHash('sha256')
+        .update(`${serial}|${appId}|${version}`)
+        .digest('hex')
+        .slice(0, 32);
+
+      const icon = await ensureCachedAppIcon(cacheKey, appId);
+      if (!icon) {
+        return new Response('icon not found', { status: 404 });
+      }
+      return new Response(new Uint8Array(icon.buffer), {
+        status: 200,
+        headers: {
+          'Content-Type': icon.mimeType,
+          'Cache-Control': 'public, max-age=86400',
         },
       });
     } catch (err) {
@@ -682,6 +778,31 @@ function registerIpcHandlers(): void {
       backend.deleteDevicePath(targetPath, fullFs),
   );
   ipcMain.handle(
+    'ydopen:chmodDevicePath',
+    (_ev, targetPath: string, modeOctal: string, fullFs?: boolean, recursive?: boolean) =>
+      backend.chmodDevicePath(targetPath, modeOctal, fullFs, recursive),
+  );
+  ipcMain.handle(
+    'ydopen:compressDevicePaths',
+    (_ev, paths: string[], archivePath: string, fullFs?: boolean) =>
+      backend.compressDevicePaths(paths, archivePath, fullFs),
+  );
+  ipcMain.handle(
+    'ydopen:extractDeviceArchive',
+    (_ev, archivePath: string, destDir: string, fullFs?: boolean) =>
+      backend.extractDeviceArchive(archivePath, destDir, fullFs),
+  );
+  ipcMain.handle(
+    'ydopen:readDeviceTextFile',
+    (_ev, remotePath: string, fullFs?: boolean) =>
+      backend.readDeviceTextFile(remotePath, fullFs),
+  );
+  ipcMain.handle(
+    'ydopen:writeDeviceTextFile',
+    (_ev, remotePath: string, content: string, fullFs?: boolean) =>
+      backend.writeDeviceTextFile(remotePath, content, fullFs),
+  );
+  ipcMain.handle(
     'ydopen:uploadLocalPathsToDevice',
     (_ev, localPaths: string[], remoteDestDir: string, fullFs?: boolean) =>
       backend.uploadLocalPathsToDevice(localPaths, remoteDestDir, fullFs),
@@ -723,6 +844,43 @@ function registerIpcHandlers(): void {
         return null;
       }
       return backend.downloadDevicePathToLocal(remotePath, saved.filePath, kind, fullFs);
+    },
+  );
+  ipcMain.handle(
+    'ydopen:exportDevicePathsToFolder',
+    async (
+      _ev,
+      items: Array<{ path: string; kind: 'file' | 'dir' }>,
+      fullFs?: boolean,
+    ) => {
+      if (!Array.isArray(items) || items.length === 0) return null;
+      const picked = await dialog.showOpenDialog({
+        title: `选择批量导出 ${items.length} 个项目的本地保存目录`,
+        properties: ['openDirectory', 'createDirectory'],
+      });
+      if (picked.canceled || !picked.filePaths[0]) {
+        return null;
+      }
+      const targetRoot = picked.filePaths[0];
+      let transferredFiles = 0;
+      let totalBytes = 0;
+      for (const item of items) {
+        const baseName = path.posix.basename(item.path) || 'item';
+        const destPath = path.join(targetRoot, baseName);
+        const res = await backend.downloadDevicePathToLocal(
+          item.path,
+          destPath,
+          item.kind,
+          fullFs,
+        );
+        transferredFiles += res.transferredFiles;
+        totalBytes += res.totalBytes;
+      }
+      return {
+        transferredFiles,
+        totalBytes,
+        targetPath: targetRoot,
+      };
     },
   );
 
@@ -1210,6 +1368,7 @@ void app.whenReady().then(() => {
 
   registerPhotoProtocol();
   registerAudioProtocol();
+  registerAppIconProtocol();
   registerIpcHandlers();
   mainWindow = createMainWindow();
 

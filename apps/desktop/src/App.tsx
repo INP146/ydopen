@@ -27,6 +27,7 @@ import { AppsModule } from './modules/AppsModule.js';
 import { ClassNotesModule } from './modules/ClassNotesModule.js';
 import { FilesModule } from './modules/FilesModule.js';
 import { OverviewModule } from './modules/OverviewModule.js';
+import { resolveOverviewNotice } from './modules/overview/notice.js';
 import { PhotosModule } from './modules/PhotosModule.js';
 import { ReciterModule } from './modules/ReciterModule.js';
 import { ScreenLogsModule } from './modules/ScreenLogsModule.js';
@@ -227,6 +228,16 @@ export function App() {
     standbySyncDismissKey && !dismissedStandbySyncKeys.includes(standbySyncDismissKey),
   );
 
+  const overviewNotice = snapshot
+    ? resolveOverviewNotice(snapshot, showStandbySyncPrompt)
+    : null;
+
+  const hotUpdateAgent = () =>
+    void runAction('热更新 Agent', async () => {
+      setSnapshot(await desktopApi().hotUpdateAgent());
+      notifySuccess('ydopen-agent 已更新并重新上线');
+    });
+
   const dismissStandbySyncPrompt = useCallback(() => {
     if (!standbySyncDismissKey) {
       return;
@@ -257,6 +268,7 @@ export function App() {
             busyLabel={busyLabel}
             autoConnecting={autoConnecting}
             showStandbySyncPrompt={showStandbySyncPrompt}
+            noticeOnPage={activeModule === 'overview' ? (overviewNotice?.kind ?? null) : null}
             onThemeModeChange={handleThemeModeChange}
             onTogglePrivacyMode={togglePrivacyMode}
             onRefresh={() => void runAction('刷新', refresh)}
@@ -266,13 +278,7 @@ export function App() {
               setSnapshot(next);
             })
           }
-          onHotUpdateAgent={() =>
-            void runAction('热更新 Agent', async () => {
-              const next = await desktopApi().hotUpdateAgent();
-              setSnapshot(next);
-              notifySuccess('已将内置 ydopen-agent 1 秒热更新至 /userdisk/ydopen/bin/！');
-            })
-          }
+          onHotUpdateAgent={hotUpdateAgent}
           onSyncCompanionMiniapp={() =>
             void runAction('升级配套应用', async () => {
               const next = await desktopApi().installMiniapp();
@@ -300,7 +306,8 @@ export function App() {
           <main
             className={cn(
               'flex-1 px-6 py-5',
-              activeModule === 'debug' ||
+              activeModule === 'apps' ||
+                activeModule === 'debug' ||
                 activeModule === 'files' ||
                 activeModule === 'photos' ||
                 activeModule === 'wordbook' ||
@@ -313,7 +320,8 @@ export function App() {
             <div
               className={cn(
                 'mx-auto flex w-full flex-col gap-4',
-                activeModule === 'debug' ||
+                activeModule === 'apps' ||
+                  activeModule === 'debug' ||
                   activeModule === 'files' ||
                   activeModule === 'photos' ||
                   activeModule === 'wordbook' ||
@@ -334,8 +342,9 @@ export function App() {
                     <OverviewModule
                       snapshot={snapshot}
                       busyLabel={busyLabel}
-                      showStandbySyncPrompt={showStandbySyncPrompt}
+                      notice={overviewNotice}
                       onDismissStandbySyncPrompt={dismissStandbySyncPrompt}
+                      onHotUpdateAgent={hotUpdateAgent}
                       onRunAction={runAction}
                       onRefresh={refresh}
                       onSnapshotChange={setSnapshot}

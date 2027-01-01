@@ -34,6 +34,7 @@ import {
   type DeviceLogReadRequest,
   type DeviceLogReadResult,
   type DeviceSystemOverview,
+  type DeviceTextFileContent,
   type DeviceWifiAddRequest,
   type FileTransferResult,
   type FlashInactiveSlotRequest,
@@ -147,9 +148,13 @@ import {
   probeLiveDevice,
 } from './deviceProbe.js';
 import {
+  MAX_TEXT_EDIT_BYTES,
+  assertNotBinaryBuffer,
   buildLocalUploadPlan,
   downloadDirectoryTreeViaAgent,
+  isWritableDevicePath,
   listDeviceDirectoryViaAdb,
+  normalizeOctalMode,
   normalizeRemoteDevicePath,
   shellQuotePosix,
   uploadPlanViaAdb,
@@ -167,9 +172,12 @@ import {
   switchToOtherSlotAndReboot,
 } from './hardPersistenceService.js';
 import {
+  MINIAPP_PKG_ROOT,
   YDOPEN_MINIAPP_ID,
   assertMiniappCliSuccess,
+  assertSafeMiniappId,
   assertValidAmrArchive,
+  detectImageMimeFromBuffer,
   installCompanionMiniapp,
   installMiniappAmrViaAdb,
   launchCompanionMiniapp,
@@ -177,6 +185,7 @@ import {
   listInstalledMiniappsViaAdb,
   probeAppGuardViaAdb,
   resolveCompanionMiniappAmr,
+  resolveManifestIconCandidates,
   setAppGuardViaAdb,
   uninstallCompanionMiniapp,
   uninstallMiniappByIdViaAdb,
@@ -417,7 +426,7 @@ export class DesktopBackend {
       overview = {
         hardwareModel: agentSys.hardwareModel,
         osVersion: agentSys.osVersion,
-        buildTime: null,
+        buildTime: agentSys.buildTime ?? null,
         activeSlot,
         activeRootDev: agentSys.activeRootDev,
         inactiveSlot,
@@ -428,9 +437,9 @@ export class DesktopBackend {
         inactiveSlotRecipeRev: agentSys.inactiveSlotRecipeRev ?? null,
         otaDisabled: agentSys.otaDisabled,
         abState: agentSys.abState,
-        erofsBlockSize: 4096,
-        erofsBlocks: 0,
-        erofsImageBytes: 0,
+        erofsBlockSize: agentSys.erofsBlockSize ?? 4096,
+        erofsBlocks: agentSys.erofsBlocks ?? 0,
+        erofsImageBytes: agentSys.erofsImageBytes ?? 0,
         totalMemMb: Math.round(agentSys.memory.totalKb / 1024),
         availableMemMb: Math.round(agentSys.memory.availableKb / 1024),
         totalUserdiskBytes: agentSys.userdisk.totalBytes,
@@ -1680,6 +1689,116 @@ export class DesktopBackend {
     }
   }
 
+  async chmodDevicePath(
+    targetPath: string,
+    modeOctal: string,
+    fullFs = false,
+    recursive = false,
+  ): Promise<void> {
+    const normMode = normalizeOctalMode(modeOctal);
+    const normTarget = normalizeRemoteDevicePath(targetPath, {
+      fullFs,
+      forWrite: true,
+      forDestructive: true,
+    });
+    const session = await this.requireAgentSession();
+    try {
+      await session.agentClient.chmodPath(normTarget, normMode, fullFs, recursive);
+    } catch (err) {
+      if (session.transport === 'wireless') throw err;
+      const { client, serial } = session;
+      const flag = recursive ? '-R ' : '';
+      await this.withDeviceRootShell(client, serial, async () => {
+        await client.shell(
+          serial,
+          `chmod ${flag}${normMode} ${shellQuotePosix(normTarget)}`,
+          recursive ? 60_000 : 15_000,
+        );
+      });
+    }
+  }
+
+  async compressDevicePaths(
+    paths: string[],
+    archivePath: string,
+    fullFs = false,
+  ): Promise<{ path: string; bytesWritten?: number }> {
+    if (!Array.isArray(paths) || paths.length === 0) {
+      throw new Error('请至少选择一个文件或目录进行压缩');
+    }
+    const normArchive = normalizeRemoteDevicePath(archivePath, {
+      fullFs,
+      forWrite: true,
+      forDestructive: true,
+    });
+    if (!/\.(tar\.gz|tgz)$/i.test(normArchive)) {
+      throw new Error('输出压缩包名称必须以 .tar.gz 或 .tgz 结尾');
+    }
+    const normSources = paths.map((p) => normalizeRemoteDevicePath(p, { fullFs }));
+    const session = await this.requireAgentSession();
+    try {
+      const res = await session.agentClient.compressPaths(normSources, normArchive, fullFs);
+      return { path: res.path, bytesWritten: res.bytesWritten };
+    } catch (err) {
+      if (session.transport === 'wireless') throw err;
+      const { client, serial } = session;
+      const parentDir = path.posix.dirname(normSources[0]!);
+      if (normSources.some((s) => path.posix.dirname(s) !== parentDir)) {
+        throw new Error('仅支持压缩同一目录下的文件或文件夹');
+      }
+      const names = normSources.map((s) => shellQuotePosix(path.posix.basename(s))).join(' ');
+      await this.withDeviceRootShell(client, serial, async () => {
+        await client.shell(
+          serial,
+          `tar -czf ${shellQuotePosix(normArchive)} -C ${shellQuotePosix(parentDir)} -- ${names}`,
+          120_000,
+        );
+      });
+      return { path: normArchive };
+    }
+  }
+
+  async extractDeviceArchive(
+    archivePath: string,
+    destDir: string,
+    fullFs = false,
+  ): Promise<{ path: string }> {
+    const normArchive = normalizeRemoteDevicePath(archivePath, { fullFs });
+    const normDest = normalizeRemoteDevicePath(destDir, { fullFs, forWrite: true });
+    if (!/\.(tar\.gz|tgz|tar)$/i.test(normArchive)) {
+      throw new Error('仅支持解压 .tar.gz、.tgz 或 .tar 归档文件');
+    }
+    const session = await this.requireAgentSession();
+    try {
+      const res = await session.agentClient.extractArchive(normArchive, normDest, fullFs);
+      return { path: res.path };
+    } catch (err) {
+      if (session.transport === 'wireless') throw err;
+      const { client, serial } = session;
+      const isGz = /\.(tar\.gz|tgz)$/i.test(normArchive);
+      await this.withDeviceRootShell(client, serial, async () => {
+        const listOut = await client.shell(
+          serial,
+          `tar ${isGz ? '-tzf' : '-tf'} ${shellQuotePosix(normArchive)}`,
+          30_000,
+        );
+        for (const line of listOut.split(/\r?\n/)) {
+          const member = line.trim();
+          if (!member) continue;
+          if (member.startsWith('/') || member.split('/').includes('..')) {
+            throw new Error(`安全拦截：压缩包包含非法路径条目 ${member}`);
+          }
+        }
+        await client.shell(
+          serial,
+          `tar ${isGz ? '-xzf' : '-xf'} ${shellQuotePosix(normArchive)} -C ${shellQuotePosix(normDest)}`,
+          120_000,
+        );
+      });
+      return { path: normDest };
+    }
+  }
+
   async uploadLocalPathsToDevice(
     localPaths: string[],
     remoteDestDir: string,
@@ -1744,6 +1863,63 @@ export class DesktopBackend {
           targetPath: resolvedLocal,
         };
       });
+    }
+  }
+
+  async readDeviceTextFile(
+    remotePath: string,
+    fullFs = false,
+  ): Promise<DeviceTextFileContent> {
+    const normRemote = normalizeRemoteDevicePath(remotePath, { fullFs });
+    const scratchDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'ydopen-text-read-'));
+    const tempFile = path.join(scratchDir, path.posix.basename(normRemote) || 'file.txt');
+    try {
+      await this.downloadDevicePathToLocal(normRemote, tempFile, 'file', fullFs);
+      const stat = await fs.promises.stat(tempFile);
+      if (stat.size > MAX_TEXT_EDIT_BYTES) {
+        throw new Error(
+          `文件体积超过纯文本在线查看上限（${Math.round(MAX_TEXT_EDIT_BYTES / 1024)} KiB），请导出到本机查看`,
+        );
+      }
+      const buf = await fs.promises.readFile(tempFile);
+      assertNotBinaryBuffer(buf);
+      return {
+        path: normRemote,
+        content: buf.toString('utf8'),
+        sizeBytes: buf.byteLength,
+        writable: isWritableDevicePath(normRemote, fullFs),
+      };
+    } finally {
+      await fs.promises.rm(scratchDir, { recursive: true, force: true });
+    }
+  }
+
+  async writeDeviceTextFile(
+    remotePath: string,
+    content: string,
+    fullFs = false,
+  ): Promise<{ path: string; sizeBytes: number }> {
+    const normRemote = normalizeRemoteDevicePath(remotePath, {
+      fullFs,
+      forWrite: true,
+      forDestructive: true,
+    });
+    const buf = Buffer.from(content, 'utf8');
+    if (buf.byteLength > MAX_TEXT_EDIT_BYTES) {
+      throw new Error(
+        `保存内容超过在线编辑大小上限（${Math.round(MAX_TEXT_EDIT_BYTES / 1024)} KiB）`,
+      );
+    }
+    const parentDir = path.posix.dirname(normRemote);
+    const fileName = path.posix.basename(normRemote);
+    const scratchDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'ydopen-text-write-'));
+    const tempFile = path.join(scratchDir, fileName);
+    try {
+      await fs.promises.writeFile(tempFile, buf);
+      await this.uploadLocalPathsToDevice([tempFile], parentDir, fullFs);
+      return { path: normRemote, sizeBytes: buf.byteLength };
+    } finally {
+      await fs.promises.rm(scratchDir, { recursive: true, force: true });
     }
   }
 
@@ -1818,6 +1994,58 @@ export class DesktopBackend {
         buffer,
         mimeType: guessImageMimeType(normalizedPath),
       };
+    } finally {
+      await fs.promises.rm(scratchDir, { recursive: true, force: true });
+    }
+  }
+
+  /**
+   * 读取笔端已安装 Falcon 应用的真实桌面图标（从 `/userdisk` 内的 manifest.json 定位，支持 USB 与无线隧道）。
+   */
+  async readMiniappIconBuffer(
+    appId: string,
+  ): Promise<{ buffer: Buffer; mimeType: string } | null> {
+    const safeId = assertSafeMiniappId(appId);
+    const scratchDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'ydopen-appicon-'));
+    try {
+      let activeSlotDir: string | null = null;
+      let manifest: unknown = null;
+
+      for (const slot of ['a', 'b'] as const) {
+        const slotDir = `${MINIAPP_PKG_ROOT}/${safeId}/${slot}`;
+        const manifestDest = path.join(scratchDir, `manifest-${slot}.json`);
+        try {
+          await this.downloadDevicePathToLocal(`${slotDir}/manifest.json`, manifestDest, 'file', false);
+          const raw = await fs.promises.readFile(manifestDest, 'utf8');
+          manifest = JSON.parse(raw);
+          activeSlotDir = slotDir;
+          break;
+        } catch {
+          // 尝试另一槽位
+        }
+      }
+
+      if (!activeSlotDir) return null;
+
+      const candidates = resolveManifestIconCandidates(manifest);
+      for (let i = 0; i < candidates.length; i += 1) {
+        const rel = candidates[i];
+        const iconDest = path.join(scratchDir, `icon-${i}.bin`);
+        try {
+          await this.downloadDevicePathToLocal(`${activeSlotDir}/${rel}`, iconDest, 'file', false);
+          const stat = await fs.promises.stat(iconDest);
+          if (stat.size <= 0 || stat.size > 2 * 1024 * 1024) continue;
+          const buffer = await fs.promises.readFile(iconDest);
+          const mimeType = detectImageMimeFromBuffer(buffer);
+          if (mimeType) {
+            return { buffer, mimeType };
+          }
+        } catch {
+          // 尝试下一个候选图标路径
+        }
+      }
+
+      return null;
     } finally {
       await fs.promises.rm(scratchDir, { recursive: true, force: true });
     }
@@ -2440,6 +2668,10 @@ export class DesktopBackend {
           remotePath = '/userdisk/ydopen/logs/sshd.log';
           selectedFile = 'sshd.log';
           availableFiles = ['sshd.log'];
+        } else if (req.source === 'adbd') {
+          remotePath = '/userdisk/ydopen/logs/adbd.log';
+          selectedFile = 'adbd.log';
+          availableFiles = ['adbd.log'];
         } else if (req.source === 'ota') {
           remotePath = '/userdata/applog/ota.log';
           selectedFile = 'ota.log';
@@ -2524,7 +2756,7 @@ export class DesktopBackend {
   }
 
   async clearDeviceLog(source: ClearableDeviceLogSource): Promise<DeviceLogReadResult> {
-    if (source !== 'agent' && source !== 'sshd' && !isServiceLog(source)) {
+    if (source !== 'agent' && source !== 'sshd' && source !== 'adbd' && !isServiceLog(source)) {
       throw new Error(`安全限制：不支持清空 ${String(source)} 日志`);
     }
     const session = await this.requireAgentSession();
@@ -2533,7 +2765,12 @@ export class DesktopBackend {
     } catch (err) {
       if (session.transport === 'wireless' || isServiceLog(source)) throw err;
       const { client, serial } = session;
-      const fileName = source === 'agent' ? 'ydopen-agent.log' : 'sshd.log';
+      const fileName =
+        source === 'agent'
+          ? 'ydopen-agent.log'
+          : source === 'sshd'
+            ? 'sshd.log'
+            : 'adbd.log';
       await this.withDeviceRootShell(client, serial, async () => {
         await client.shell(
           serial,

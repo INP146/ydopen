@@ -229,6 +229,7 @@ export interface AgentAbMiscState {
 export interface AgentSystemStatus {
   hardwareModel: string;
   osVersion: string;
+  buildTime?: string | null;
   activeSlot: string;
   activeRootDev: string;
   inactiveSlot: string;
@@ -237,6 +238,9 @@ export interface AgentSystemStatus {
   inactiveSlotHardened?: boolean | null;
   inactiveSlotRecipeId?: string | null;
   inactiveSlotRecipeRev?: number | null;
+  erofsBlockSize?: number | null;
+  erofsBlocks?: number | null;
+  erofsImageBytes?: number | null;
   abState: AgentAbMiscState;
   memory: { totalKb: number; availableKb: number };
   userdisk: { totalBytes: number; freeBytes: number };
@@ -704,6 +708,36 @@ export class UsbAgentClient {
 
   deletePath(targetPath: string, fullFs = false): Promise<{ ok: boolean; path: string }> {
     return this.requestJson('POST', '/files/delete', { path: targetPath, fullFs });
+  }
+
+  chmodPath(
+    targetPath: string,
+    mode: string,
+    fullFs = false,
+    recursive = false,
+  ): Promise<{ ok: boolean; path: string }> {
+    return this.requestJson('POST', '/files/chmod', {
+      path: targetPath,
+      mode,
+      fullFs,
+      recursive,
+    });
+  }
+
+  compressPaths(
+    paths: string[],
+    archivePath: string,
+    fullFs = false,
+  ): Promise<{ ok: boolean; path: string; bytesWritten?: number }> {
+    return this.requestJson('POST', '/files/compress', { paths, archivePath, fullFs });
+  }
+
+  extractArchive(
+    archivePath: string,
+    destDir: string,
+    fullFs = false,
+  ): Promise<{ ok: boolean; path: string }> {
+    return this.requestJson('POST', '/files/extract', { archivePath, destDir, fullFs });
   }
 
   async uploadFileStream(

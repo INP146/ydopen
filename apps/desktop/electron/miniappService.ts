@@ -9,6 +9,7 @@ import type { AdbClient } from './adbClient.js';
 
 export const YDOPEN_MINIAPP_ID = '8009000000000002';
 export const APP_WHITELIST_CLEAN_DISABLE_FLAG_PATH = '/userdata/.disable_app_whitelist_clean';
+export const MINIAPP_PKG_ROOT = '/userdisk/secondary/miniapp/data/mini_app/pkg';
 
 export function assertValidAmrArchive(amrPath: string): string {
   const resolved = path.resolve(amrPath);
@@ -275,4 +276,83 @@ export async function setAppGuardViaAdb(
     : `rm -f ${APP_WHITELIST_CLEAN_DISABLE_FLAG_PATH}`;
   await adb.shell(serial, cmd, 10_000);
   return probeAppGuardViaAdb(adb, serial);
+}
+
+function sanitizeManifestRelativePath(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim().replaceAll('\\', '/').replace(/^\.\//, '');
+  if (!trimmed || trimmed.startsWith('/')) return null;
+  const segments = trimmed.split('/').filter(Boolean);
+  if (segments.length === 0 || segments.some((seg) => seg === '.' || seg === '..')) {
+    return null;
+  }
+  return segments.join('/');
+}
+
+/**
+ * 按 X8 桌面主题优先级提取 manifest.json 中的候选图标相对路径（已防路径穿越与去重）。
+ */
+export function resolveManifestIconCandidates(manifest: unknown): string[] {
+  const seen = new Set<string>();
+  const ordered: string[] = [];
+  const push = (raw: unknown) => {
+    const safe = sanitizeManifestRelativePath(raw);
+    if (safe && !seen.has(safe)) {
+      seen.add(safe);
+      ordered.push(safe);
+    }
+  };
+
+  if (manifest && typeof manifest === 'object') {
+    const obj = manifest as {
+      icon?: unknown;
+      props?: { Icons?: Record<string, unknown> };
+    };
+    const icons = obj.props?.Icons;
+    if (icons && typeof icons === 'object') {
+      // 优先选择 X8 / Y02-1 高清主题图标，再尝试其他主题
+      for (const preferredKey of ['theme-y02-1', 'theme-y18', 'theme-y08', 'theme-hermes-plus']) {
+        if (preferredKey in icons) {
+          push(icons[preferredKey]);
+        }
+      }
+      for (const val of Object.values(icons)) {
+        push(val);
+      }
+    }
+    push(obj.icon);
+  }
+
+  push('app_icon.png');
+  return ordered;
+}
+
+/** 根据文件魔数识别常见图标格式（PNG / JPEG / WebP），不匹配则返回 null */
+export function detectImageMimeFromBuffer(buf: Buffer): string | null {
+  if (buf.byteLength < 12) return null;
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (
+    buf[0] === 0x89 &&
+    buf[1] === 0x50 &&
+    buf[2] === 0x4e &&
+    buf[3] === 0x47 &&
+    buf[4] === 0x0d &&
+    buf[5] === 0x0a &&
+    buf[6] === 0x1a &&
+    buf[7] === 0x0a
+  ) {
+    return 'image/png';
+  }
+  // JPEG: FF D8 FF
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+    return 'image/jpeg';
+  }
+  // WebP: RIFF....WEBP
+  if (
+    buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    buf.subarray(8, 12).toString('ascii') === 'WEBP'
+  ) {
+    return 'image/webp';
+  }
+  return null;
 }

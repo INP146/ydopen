@@ -4,7 +4,9 @@ import {
   APP_WHITELIST_CLEAN_DISABLE_FLAG_PATH,
   YDOPEN_MINIAPP_ID,
   assertMiniappCliSuccess,
+  detectImageMimeFromBuffer,
   probeAppGuardViaAdb,
+  resolveManifestIconCandidates,
   setAppGuardViaAdb,
 } from './miniappService.js';
 
@@ -68,5 +70,27 @@ describe('miniappService', () => {
       state: 'stopped',
     });
     expect(executedCommands.length).toBeGreaterThanOrEqual(5);
+  });
+
+  it('extracts safe icon candidates in X8 theme priority order and detects image MIME', () => {
+    const candidates = resolveManifestIconCandidates({
+      icon: './app_icon.png',
+      props: {
+        Icons: {
+          'theme-hermes': 'assets/hermes.png',
+          'theme-y02-1': 'assets/y02.png',
+          badAbsolute: '/etc/passwd',
+          badTraversal: '../secret.png',
+        },
+      },
+    });
+    expect(candidates).toEqual(['assets/y02.png', 'assets/hermes.png', 'app_icon.png']);
+
+    expect(
+      detectImageMimeFromBuffer(
+        Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]),
+      ),
+    ).toBe('image/png');
+    expect(detectImageMimeFromBuffer(Buffer.from('not-an-image-at-all'))).toBeNull();
   });
 });

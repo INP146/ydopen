@@ -3,7 +3,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  assertNotBinaryBuffer,
   buildLocalUploadPlan,
+  isWritableDevicePath,
+  normalizeOctalMode,
   normalizeRemoteDevicePath,
   shellQuotePosix,
 } from './fileManagerService.js';
@@ -57,5 +60,21 @@ describe('fileManagerService', () => {
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
+  });
+
+  it('guards text editing against read-only partitions and binary buffers', () => {
+    expect(isWritableDevicePath('/userdisk/notes.txt', false)).toBe(true);
+    expect(isWritableDevicePath('/etc/Version', true)).toBe(false);
+    expect(isWritableDevicePath('/userdisk/ydopen/bin/ydopen-agent', false)).toBe(false);
+
+    expect(() => assertNotBinaryBuffer(Buffer.from('hello 世界\n', 'utf8'))).not.toThrow();
+    expect(() => assertNotBinaryBuffer(Buffer.from([0x7f, 0x45, 0x4c, 0x46, 0x00]))).toThrow(
+      /二进制/,
+    );
+
+    expect(normalizeOctalMode('755')).toBe('0755');
+    expect(normalizeOctalMode('0644')).toBe('0644');
+    expect(() => normalizeOctalMode('0999')).toThrow(/无效的八进制权限值/);
+    expect(() => normalizeOctalMode('77777')).toThrow(/无效的八进制权限值/);
   });
 });

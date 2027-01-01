@@ -1,9 +1,8 @@
 import type { ReactNode } from 'react';
 import type { DeviceSystemOverview } from '../../../shared/ipc.js';
-import { Badge } from '../../components/ui/badge.js';
 import { Card } from '../../components/ui/card.js';
 import { cn } from '../../lib/utils.js';
-import { isActiveSlotSafe, type NextStepKind } from './nextStep.js';
+import { NEXT_STEP_TEXT, isActiveSlotSafe, type NextStepKind } from './nextStep.js';
 
 function slotRows(
   slot: '_a' | '_b',
@@ -15,9 +14,14 @@ function slotRows(
     ? `优先级 ${entry.priority} · 剩余尝试 ${entry.triesRemaining} 次`
     : '未初始化';
   if (active) {
+    const activeRecipe = !overview.activeSlotHardened
+      ? '—'
+      : overview.release?.recipeId
+        ? `${overview.release.recipeId} r${overview.release.recipeRev ?? 1}`
+        : '早期版本';
     return [
-      ['系统', `${overview.activeSlotHardened ? 'Ydopen' : '原厂'} · OS ${overview.osVersion}`],
-      ['自动更新', overview.otaDisabled ? '已屏蔽' : '未屏蔽'],
+      ['系统', `${overview.activeSlotHardened ? '硬化系统' : '原厂系统'} · OS ${overview.osVersion}`],
+      ['配方', activeRecipe],
       [
         '启动记录',
         overview.abState.crcValid
@@ -28,7 +32,7 @@ function slotRows(
   }
   const { inactiveSlotHardened: hardened, inactiveSlotRecipeId: recipe } = overview;
   return [
-    ['系统', hardened === true ? 'Ydopen' : hardened === false ? '原厂' : '未能识别'],
+    ['系统', hardened === true ? '硬化系统' : hardened === false ? '原厂系统' : '未能识别'],
     [
       '配方',
       hardened !== true
@@ -41,89 +45,152 @@ function slotRows(
   ];
 }
 
-const NEXT_STEP_TEXT: Record<NextStepKind, [title: string, detail: string]> = {
-  wireless: ['要备份或刷写，请改用 USB 连接', '无线连接下可以浏览备份和镜像，以及在电脑上升级母盘。'],
-  connect: ['用 USB 连接词典笔', '取得控制权限后才能备份和刷写。电脑上的备份和镜像随时可以查看。'],
-  'create-golden': ['下一步：创建原厂母盘', '母盘是刷回原厂系统的唯一依据，制作镜像也要用它。'],
-  'link-golden': [
-    '找不到原厂母盘',
-    '词典笔已经在运行 Ydopen 系统，无法再导出母盘。请关联以前保存的备份。',
-  ],
-  'confirm-slot': [
-    '当前系统还没有确认启动成功，暂时不能刷写',
-    '请等词典笔进入主桌面，它会自动完成确认。如果一直没有变化，再到页面底部的“维护”中处理。',
-  ],
-  'build-image': ['下一步：制作镜像', '用原厂母盘制作一份 Ydopen 系统镜像，之后可以反复使用。'],
-  flash: ['下一步：刷写镜像', '镜像会写入备用槽，当前系统保持不变，启动失败时会自动退回。'],
-  'sync-standby': [
-    '建议同步备用槽',
-    '备用槽还是原厂系统。写入同样的镜像后，意外退回时也不会丢失控制权限。',
-  ],
-  'standby-unknown': ['当前系统正常', '没有读到备用槽的系统信息。'],
-  ready: ['两个系统槽都已就绪', '任何一个启动失败，都可以退回另一个。'],
-};
-
 export function StatusPanel({
   overview,
   nextStep,
-  action,
+  libraryCounts,
+  headerActions,
+  nextAction,
 }: {
   overview: DeviceSystemOverview | null | undefined;
   nextStep: NextStepKind;
-  action: ReactNode;
+  libraryCounts: { goldens: number; images: number; backups: number };
+  headerActions: ReactNode;
+  nextAction?: ReactNode;
 }) {
   const [title, detail] = NEXT_STEP_TEXT[nextStep];
+  const isWarning = nextStep === 'confirm-slot' || nextStep === 'link-golden';
+  const activeSlotLabel = overview ? (overview.activeSlot === '_a' ? 'A' : 'B') : null;
+
   return (
     <Card className="overflow-hidden">
-      <div className="grid grid-cols-2 divide-x divide-border/80">
+      {/* 顶栏 */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/70 px-5 py-3.5">
+        <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+          <h2 className="text-[14px] font-semibold tracking-tight text-foreground">系统与备份</h2>
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-border/80 bg-muted/60 px-2.5 py-0.5 text-[11px] font-medium text-foreground/90">
+            <span
+              className={cn(
+                'size-1.5 rounded-full',
+                !overview
+                  ? 'bg-zinc-400 dark:bg-zinc-500'
+                  : overview.activeSlotHardened
+                    ? 'bg-emerald-500'
+                    : 'bg-amber-500',
+              )}
+            />
+            {overview
+              ? `${overview.activeSlotHardened ? '硬化系统' : '原厂系统'} · 槽位 ${activeSlotLabel}`
+              : '未连接'}
+          </span>
+          {overview && (
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-border/80 bg-muted/60 px-2.5 py-0.5 text-[11px] font-medium text-foreground/90">
+              <span
+                className={cn(
+                  'size-1.5 rounded-full',
+                  overview.otaDisabled ? 'bg-sky-500' : 'bg-amber-500',
+                )}
+              />
+              {overview.otaDisabled ? 'OTA 已屏蔽' : 'OTA 未屏蔽'}
+            </span>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">{headerActions}</div>
+      </div>
+
+      {/* A / B 双槽独立子卡片 */}
+      <div className="grid grid-cols-1 gap-3.5 p-4 md:grid-cols-2">
         {(['_a', '_b'] as const).map((slot) => {
           const active = overview?.activeSlot === slot;
+          const devPath = overview
+            ? active
+              ? overview.activeRootDev
+              : overview.inactiveRootDev
+            : null;
           return (
-            <div key={slot} className="flex flex-col gap-2 px-4 py-3">
-              <div className="flex items-center gap-2">
-                <span className="text-[13.5px] font-semibold text-foreground">
-                  {slot === '_a' ? 'A' : 'B'} 槽
-                </span>
-                {overview && (
-                  <Badge variant={active ? 'success' : 'outline'}>
-                    {active ? '正在运行' : '备用'}
-                  </Badge>
-                )}
-                {overview && (
-                  <span className="ml-auto font-mono text-[11px] text-muted-foreground">
-                    {active ? overview.activeRootDev : overview.inactiveRootDev}
+            <div
+              key={slot}
+              className="flex min-w-0 flex-col overflow-hidden rounded-lg border border-border/70 bg-muted/15"
+            >
+              <div className="flex items-center justify-between gap-2 border-b border-border/60 bg-muted/30 px-3.5 py-2">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-semibold text-foreground">
+                    {slot === '_a' ? 'A' : 'B'} 槽
                   </span>
+                  {overview && (
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-border/80 bg-background/60 px-2 py-0.5 text-[10.5px] font-medium text-foreground/90">
+                      <span
+                        className={cn(
+                          'size-1.5 rounded-full',
+                          active ? 'bg-emerald-500' : 'bg-zinc-400 dark:bg-zinc-500',
+                        )}
+                      />
+                      {active ? '正在运行' : '备用槽'}
+                    </span>
+                  )}
+                </div>
+                {devPath && (
+                  <span className="font-mono text-[11px] text-muted-foreground">{devPath}</span>
                 )}
               </div>
+
               {overview ? (
-                <dl className="grid grid-cols-[4rem_1fr] gap-x-2 gap-y-0.5 text-xs">
+                <dl className="divide-y divide-border/50 px-3.5 text-xs">
                   {slotRows(slot, overview).map(([name, value]) => (
-                    <div key={name} className="contents">
-                      <dt className="text-muted-foreground">{name}</dt>
-                      <dd className="text-foreground tabular-nums">{value}</dd>
+                    <div
+                      key={name}
+                      className="flex items-baseline justify-between gap-4 py-2"
+                    >
+                      <dt className="shrink-0 text-muted-foreground">{name}</dt>
+                      <dd className="min-w-0 truncate text-right font-mono text-[11.5px] text-foreground tabular-nums">
+                        {value}
+                      </dd>
                     </div>
                   ))}
                 </dl>
               ) : (
-                <span className="text-xs text-muted-foreground">连接词典笔后显示</span>
+                <div className="flex h-24 items-center justify-center px-3.5 text-xs text-muted-foreground">
+                  连接词典笔后显示槽位详情
+                </div>
               )}
             </div>
           );
         })}
       </div>
+
+      {/* 底部状态与下一步引导栏 */}
       <div
         className={cn(
-          'flex items-center justify-between gap-4 border-t px-4 py-2.5',
-          nextStep === 'confirm-slot' || nextStep === 'link-golden'
-            ? 'border-amber-500/30 bg-amber-500/[0.08]'
-            : 'border-border/80 bg-muted/40',
+          'flex flex-wrap items-center justify-between gap-3 border-t px-5 py-2.5',
+          isWarning
+            ? 'border-amber-500/30 bg-amber-500/[0.07]'
+            : 'border-border/70 bg-muted/20',
         )}
       >
-        <div>
-          <div className="text-xs font-semibold text-foreground">{title}</div>
-          <div className="text-xs leading-relaxed text-muted-foreground">{detail}</div>
+        <div className="flex min-w-0 items-center gap-2 text-xs">
+          <span
+            className={cn(
+              'size-1.5 shrink-0 rounded-full',
+              isWarning
+                ? 'bg-amber-500'
+                : nextStep === 'ready'
+                  ? 'bg-emerald-500'
+                  : 'bg-sky-500',
+            )}
+          />
+          <span className="font-medium text-foreground">{title}</span>
+          <span className="hidden text-muted-foreground sm:inline">·</span>
+          <span className="min-w-0 truncate text-[11.5px] text-muted-foreground">{detail}</span>
         </div>
-        <div className="flex shrink-0 items-center gap-2">{action}</div>
+
+        <div className="flex shrink-0 items-center gap-3">
+          <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+            母盘 {libraryCounts.goldens} · 镜像 {libraryCounts.images} · 备份{' '}
+            {libraryCounts.backups}
+          </span>
+          {nextAction}
+        </div>
       </div>
     </Card>
   );

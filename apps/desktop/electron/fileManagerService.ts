@@ -21,6 +21,44 @@ const PROTECTED_DEVICE_PATHS = new Set([
   '/userdisk/ydopen/bin/ydopen-agent',
 ]);
 
+export const MAX_TEXT_EDIT_BYTES = 512 * 1024;
+
+/** 校验并标准化 3-4 位八进制 POSIX 权限值（如 755 -> 0755） */
+export function normalizeOctalMode(raw: string): string {
+  const trimmed = raw.trim();
+  if (!/^[0-7]{3,4}$/.test(trimmed)) {
+    throw new Error(`无效的八进制权限值：${raw}（请输入 3 或 4 位 0-7 数字，如 0644 或 0755）`);
+  }
+  const parsed = Number.parseInt(trimmed, 8);
+  if (!Number.isFinite(parsed) || parsed < 0 || parsed > 0o7777) {
+    throw new Error(`权限值超出范围：${raw}`);
+  }
+  return parsed.toString(8).padStart(4, '0');
+}
+
+export function isWritableDevicePath(normalizedPath: string, fullFs: boolean): boolean {
+  try {
+    normalizeRemoteDevicePath(normalizedPath, {
+      fullFs,
+      forWrite: true,
+      forDestructive: true,
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** 检测前 8 KiB 是否包含 NUL 字节，避免误将二进制文件当 UTF-8 文本打开或写坏 */
+export function assertNotBinaryBuffer(buf: Buffer): void {
+  const sampleLen = Math.min(buf.byteLength, 8192);
+  for (let i = 0; i < sampleLen; i += 1) {
+    if (buf[i] === 0) {
+      throw new Error('该文件包含二进制空字节，不支持以纯文本方式打开');
+    }
+  }
+}
+
 export function shellQuotePosix(arg: string): string {
   return `'${arg.replace(/'/g, `'\\''`)}'`;
 }

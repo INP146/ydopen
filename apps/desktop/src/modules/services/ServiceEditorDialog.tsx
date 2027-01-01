@@ -129,9 +129,11 @@ export function ServiceEditorDialog({
             if (complete && !busy) void submit();
           }}
         >
-          <div className="flex flex-col gap-1 border-b border-border px-5 py-4 pr-12">
-            <DialogTitle>{isNew ? '添加服务' : `编辑「${service.name}」`}</DialogTitle>
-            <DialogDescription>
+          <div className="flex flex-col gap-1 border-b border-border/70 px-5 py-3.5 pr-12">
+            <DialogTitle className="text-[14px] font-semibold">
+              {isNew ? '添加服务' : `编辑「${service.name}」`}
+            </DialogTitle>
+            <DialogDescription className="text-xs">
               服务以 root 身份运行，可以读写词典笔上的任何数据，只添加你信任的程序。
             </DialogDescription>
           </div>
@@ -291,7 +293,7 @@ export function ServiceEditorDialog({
             )}
           </div>
 
-          <div className="flex shrink-0 items-center justify-between gap-4 border-t border-border px-5 py-3">
+          <div className="flex shrink-0 items-center justify-between gap-4 border-t border-border/70 bg-muted/20 px-5 py-3">
             <span className="text-[11px] text-muted-foreground">
               {isNew ? '确认运行正常后，再到列表里打开开机自启' : ''}
             </span>

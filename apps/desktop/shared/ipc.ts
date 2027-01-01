@@ -643,8 +643,8 @@ export interface ScreenInputResponse {
 }
 
 export type ServiceLogSource = `service:${string}`;
-export type DeviceLogSource = 'agent' | 'sshd' | 'miniapp' | 'ota' | ServiceLogSource;
-export type ClearableDeviceLogSource = 'agent' | 'sshd' | ServiceLogSource;
+export type DeviceLogSource = 'agent' | 'sshd' | 'adbd' | 'miniapp' | 'ota' | ServiceLogSource;
+export type ClearableDeviceLogSource = 'agent' | 'sshd' | 'adbd' | ServiceLogSource;
 
 export interface DeviceLogReadRequest {
   source: DeviceLogSource;
@@ -687,6 +687,13 @@ export interface FileTransferResult {
   transferredFiles: number;
   totalBytes: number;
   targetPath: string;
+}
+
+export interface DeviceTextFileContent {
+  path: string;
+  content: string;
+  sizeBytes: number;
+  writable: boolean;
 }
 
 export type PhotoAlbumSourceId = 'pictures' | 'little-p' | 'ai-camera' | 'failed-ocr';
@@ -1127,6 +1134,28 @@ export interface YdopenDesktopApi {
   createDeviceDirectory(dirPath: string, fullFs?: boolean): Promise<void>;
   renameDevicePath(fromPath: string, toPath: string, fullFs?: boolean): Promise<void>;
   deleteDevicePath(targetPath: string, fullFs?: boolean): Promise<void>;
+  chmodDevicePath(
+    targetPath: string,
+    modeOctal: string,
+    fullFs?: boolean,
+    recursive?: boolean,
+  ): Promise<void>;
+  compressDevicePaths(
+    paths: string[],
+    archivePath: string,
+    fullFs?: boolean,
+  ): Promise<{ path: string; bytesWritten?: number }>;
+  extractDeviceArchive(
+    archivePath: string,
+    destDir: string,
+    fullFs?: boolean,
+  ): Promise<{ path: string }>;
+  readDeviceTextFile(remotePath: string, fullFs?: boolean): Promise<DeviceTextFileContent>;
+  writeDeviceTextFile(
+    remotePath: string,
+    content: string,
+    fullFs?: boolean,
+  ): Promise<{ path: string; sizeBytes: number }>;
   uploadLocalPathsToDevice(
     localPaths: string[],
     remoteDestDir: string,
@@ -1140,6 +1169,10 @@ export interface YdopenDesktopApi {
   downloadDevicePath(
     remotePath: string,
     kind: DeviceFileKind,
+    fullFs?: boolean,
+  ): Promise<FileTransferResult | null>;
+  exportDevicePathsToFolder(
+    items: Array<{ path: string; kind: 'file' | 'dir' }>,
     fullFs?: boolean,
   ): Promise<FileTransferResult | null>;
   listPhotos(sourceId?: PhotoAlbumSourceId): Promise<PhotoAlbumListing>;

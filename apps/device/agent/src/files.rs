@@ -1,9 +1,11 @@
 use crate::paths::{USERDISK_AGENT_BIN, USERDISK_ROOT, YDOPEN_BIN_DIR, YDOPEN_DIR};
+use crate::proc::{CommandTimeoutExt, INSTALL_TIMEOUT, QUERY_TIMEOUT};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::os::unix::fs::{FileTypeExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
+use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const DEFAULT_USERDISK_ROOT: &str = USERDISK_ROOT;
@@ -54,6 +56,35 @@ pub struct PathMutationRequest {
 pub struct RenamePathRequest {
     pub from_path: String,
     pub to_path: String,
+    #[serde(default)]
+    pub full_fs: bool,
+}
+
+#[derive(Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ChmodPathRequest {
+    pub path: String,
+    pub mode: String,
+    #[serde(default)]
+    pub full_fs: bool,
+    #[serde(default)]
+    pub recursive: bool,
+}
+
+#[derive(Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct CompressPathsRequest {
+    pub paths: Vec<String>,
+    pub archive_path: String,
+    #[serde(default)]
+    pub full_fs: bool,
+}
+
+#[derive(Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtractArchiveRequest {
+    pub archive_path: String,
+    pub dest_dir: String,
     #[serde(default)]
     pub full_fs: bool,
 }
@@ -530,6 +561,299 @@ pub fn delete_entry(req: PathMutationRequest) -> Result<FileMutationResponse, St
     delete_entry_with_roots(&req.path, req.full_fs, default_root, &writable)
 }
 
+fn parse_octal_mode(raw: &str) -> Result<u32, String> {
+    let trimmed = raw.trim();
+    if trimmed.len() < 3
+        || trimmed.len() > 4
+        || !trimmed.bytes().all(|b| (b'0'..=b'7').contains(&b))
+    {
+        return Err(format!("无效的八进制权限值：{raw}"));
+    }
+    let mode = u32::from_str_radix(trimmed, 8)
+        .map_err(|e| format!("解析权限值失败：{e}"))?;
+    if mode > 0o7777 {
+        return Err(format!("权限值超出范围：{raw}"));
+    }
+    Ok(mode)
+}
+
+fn chmod_recursive(dir: &Path, mode: u32) -> Result<(), String> {
+    let entries = fs::read_dir(dir)
+        .map_err(|e| format!("读取目录失败 {}：{e}", dir.display()))?;
+    for entry in entries {
+        let entry = entry.map_err(|e| format!("遍历目录项失败 {}：{e}", dir.display()))?;
+        let child = entry.path();
+        let sym_meta = fs::symlink_metadata(&child)
+            .map_err(|e| format!("读取元信息失败 {}：{e}", child.display()))?;
+        let ft = sym_meta.file_type();
+        // 严格跳过符号链接与特殊设备节点，避免递归跟随跳出目录
+        if ft.is_symlink() || is_special_device_or_pipe(&ft) {
+            continue;
+        }
+        fs::set_permissions(&child, fs::Permissions::from_mode(mode))
+            .map_err(|e| format!("修改权限失败 {}：{e}", child.display()))?;
+        if ft.is_dir() {
+            chmod_recursive(&child, mode)?;
+        }
+    }
+    Ok(())
+}
+
+pub fn chmod_entry_with_roots(
+    raw_path: &str,
+    raw_mode: &str,
+    full_fs: bool,
+    recursive: bool,
+    default_root: &Path,
+    writable_roots: &[&Path],
+) -> Result<FileMutationResponse, String> {
+    let mode = parse_octal_mode(raw_mode)?;
+    let target = resolve_path_with_roots(
+        raw_path,
+        default_root,
+        writable_roots,
+        full_fs,
+        true,
+        true,
+    )?;
+    let sym_meta = fs::symlink_metadata(&target)
+        .map_err(|e| format!("目标不存在 {}：{e}", target.display()))?;
+    let ft = sym_meta.file_type();
+    if ft.is_symlink() {
+        return Err(String::from("不支持修改符号链接本身的权限"));
+    }
+    if is_special_device_or_pipe(&ft) {
+        return Err(String::from("禁止修改特殊设备或管道文件权限"));
+    }
+    fs::set_permissions(&target, fs::Permissions::from_mode(mode))
+        .map_err(|e| format!("修改权限失败 {}：{e}", target.display()))?;
+    if recursive && ft.is_dir() {
+        chmod_recursive(&target, mode)?;
+    }
+    Ok(FileMutationResponse {
+        ok: true,
+        path: target.to_string_lossy().into_owned(),
+        bytes_written: None,
+    })
+}
+
+pub fn chmod_entry(req: ChmodPathRequest) -> Result<FileMutationResponse, String> {
+    let default_root = Path::new(DEFAULT_USERDISK_ROOT);
+    let writable: Vec<&Path> = WRITABLE_MOUNT_ROOTS.iter().map(Path::new).collect();
+    chmod_entry_with_roots(
+        &req.path,
+        &req.mode,
+        req.full_fs,
+        req.recursive,
+        default_root,
+        &writable,
+    )
+}
+
+fn is_gzip_tar_path(path: &Path) -> bool {
+    let lower = path
+        .file_name()
+        .map(|s| s.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    lower.ends_with(".tar.gz") || lower.ends_with(".tgz")
+}
+
+fn validate_tar_member_list(listing: &str) -> Result<(), String> {
+    for line in listing.lines() {
+        let member = line.trim();
+        if member.is_empty() {
+            continue;
+        }
+        if member.starts_with('/') {
+            return Err(format!("安全拦截：压缩包包含绝对路径条目 {member}"));
+        }
+        for comp in Path::new(member).components() {
+            if matches!(comp, Component::ParentDir | Component::RootDir | Component::Prefix(_)) {
+                return Err(format!("安全拦截：压缩包包含越界路径条目 {member}"));
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn compress_entries_with_roots(
+    raw_paths: &[String],
+    raw_archive_path: &str,
+    full_fs: bool,
+    default_root: &Path,
+    writable_roots: &[&Path],
+) -> Result<FileMutationResponse, String> {
+    if raw_paths.is_empty() {
+        return Err(String::from("请至少选择一个文件或目录进行压缩"));
+    }
+    let archive_target = resolve_path_with_roots(
+        raw_archive_path,
+        default_root,
+        writable_roots,
+        full_fs,
+        true,
+        true,
+    )?;
+    if !is_gzip_tar_path(&archive_target) {
+        return Err(String::from("输出压缩包名称必须以 .tar.gz 或 .tgz 结尾"));
+    }
+    if archive_target.exists() {
+        return Err(format!("目标压缩包已存在：{}", archive_target.display()));
+    }
+
+    let mut common_parent: Option<PathBuf> = None;
+    let mut member_names: Vec<String> = Vec::with_capacity(raw_paths.len());
+
+    for raw in raw_paths {
+        let resolved =
+            resolve_path_with_roots(raw, default_root, writable_roots, full_fs, false, false)?;
+        let sym_meta = fs::symlink_metadata(&resolved)
+            .map_err(|e| format!("待压缩目标不存在 {}：{e}", resolved.display()))?;
+        if is_special_device_or_pipe(&sym_meta.file_type()) {
+            return Err(format!("禁止压缩特殊设备节点：{}", resolved.display()));
+        }
+        let parent = resolved
+            .parent()
+            .ok_or_else(|| format!("无法确定父目录：{}", resolved.display()))?
+            .to_path_buf();
+        let name = resolved
+            .file_name()
+            .ok_or_else(|| format!("无效的文件名：{}", resolved.display()))?
+            .to_string_lossy()
+            .into_owned();
+        match &common_parent {
+            None => common_parent = Some(parent),
+            Some(existing) if existing != &parent => {
+                return Err(String::from("仅支持压缩同一目录下的文件或文件夹"));
+            }
+            _ => {}
+        }
+        member_names.push(name);
+    }
+
+    let parent_dir = common_parent.ok_or_else(|| String::from("未指定待压缩路径"))?;
+    if let Some(archive_parent) = archive_target.parent() {
+        fs::create_dir_all(archive_parent)
+            .map_err(|e| format!("创建目标目录失败：{e}"))?;
+    }
+
+    let out = Command::new("tar")
+        .arg("-czf")
+        .arg(&archive_target)
+        .arg("-C")
+        .arg(&parent_dir)
+        .arg("--")
+        .args(&member_names)
+        .output_timeout(INSTALL_TIMEOUT)
+        .map_err(|e| format!("调用 tar 压缩失败：{e}"))?;
+    if !out.status.success() {
+        let _ = fs::remove_file(&archive_target);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        return Err(format!("tar 压缩失败：{}", stderr.trim()));
+    }
+
+    let size = fs::metadata(&archive_target).map(|m| m.len()).ok();
+    Ok(FileMutationResponse {
+        ok: true,
+        path: archive_target.to_string_lossy().into_owned(),
+        bytes_written: size,
+    })
+}
+
+pub fn compress_entries(req: CompressPathsRequest) -> Result<FileMutationResponse, String> {
+    let default_root = Path::new(DEFAULT_USERDISK_ROOT);
+    let writable: Vec<&Path> = WRITABLE_MOUNT_ROOTS.iter().map(Path::new).collect();
+    compress_entries_with_roots(
+        &req.paths,
+        &req.archive_path,
+        req.full_fs,
+        default_root,
+        &writable,
+    )
+}
+
+pub fn extract_archive_with_roots(
+    raw_archive_path: &str,
+    raw_dest_dir: &str,
+    full_fs: bool,
+    default_root: &Path,
+    writable_roots: &[&Path],
+) -> Result<FileMutationResponse, String> {
+    let archive_path = resolve_path_with_roots(
+        raw_archive_path,
+        default_root,
+        writable_roots,
+        full_fs,
+        false,
+        false,
+    )?;
+    if !archive_path.is_file() {
+        return Err(format!("压缩包不存在或不是普通文件：{}", archive_path.display()));
+    }
+    let dest_dir = resolve_path_with_roots(
+        raw_dest_dir,
+        default_root,
+        writable_roots,
+        full_fs,
+        true,
+        false,
+    )?;
+    if !dest_dir.is_dir() {
+        return Err(format!("目标解压目录不存在：{}", dest_dir.display()));
+    }
+
+    let is_gz = is_gzip_tar_path(&archive_path);
+    let lower = archive_path
+        .file_name()
+        .map(|s| s.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    if !is_gz && !lower.ends_with(".tar") {
+        return Err(String::from("仅支持解压 .tar.gz、.tgz 或 .tar 归档文件"));
+    }
+
+    // 解压前先列出所有成员并校验无绝对路径或 `..` 越界
+    let list_out = Command::new("tar")
+        .arg(if is_gz { "-tzf" } else { "-tf" })
+        .arg(&archive_path)
+        .output_timeout(QUERY_TIMEOUT)
+        .map_err(|e| format!("检查压缩包内容失败：{e}"))?;
+    if !list_out.status.success() {
+        let stderr = String::from_utf8_lossy(&list_out.stderr);
+        return Err(format!("无法读取压缩包内容：{}", stderr.trim()));
+    }
+    validate_tar_member_list(&String::from_utf8_lossy(&list_out.stdout))?;
+
+    let extract_out = Command::new("tar")
+        .arg(if is_gz { "-xzf" } else { "-xf" })
+        .arg(&archive_path)
+        .arg("-C")
+        .arg(&dest_dir)
+        .output_timeout(INSTALL_TIMEOUT)
+        .map_err(|e| format!("调用 tar 解压失败：{e}"))?;
+    if !extract_out.status.success() {
+        let stderr = String::from_utf8_lossy(&extract_out.stderr);
+        return Err(format!("tar 解压失败：{}", stderr.trim()));
+    }
+
+    Ok(FileMutationResponse {
+        ok: true,
+        path: dest_dir.to_string_lossy().into_owned(),
+        bytes_written: None,
+    })
+}
+
+pub fn extract_archive(req: ExtractArchiveRequest) -> Result<FileMutationResponse, String> {
+    let default_root = Path::new(DEFAULT_USERDISK_ROOT);
+    let writable: Vec<&Path> = WRITABLE_MOUNT_ROOTS.iter().map(Path::new).collect();
+    extract_archive_with_roots(
+        &req.archive_path,
+        &req.dest_dir,
+        req.full_fs,
+        default_root,
+        &writable,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -642,6 +966,112 @@ mod tests {
             list_directory_with_roots(&userdisk.to_string_lossy(), false, &userdisk, &writable)
                 .unwrap();
         assert_eq!(after_del.entries.len(), 1);
+
+        let _ = fs::remove_dir_all(&temp);
+    }
+
+    #[test]
+    fn chmods_regular_files_and_rejects_invalid_modes_or_symlinks() {
+        let temp = std::env::temp_dir().join(format!(
+            "ydopen-files-chmod-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let userdisk = temp.join("userdisk");
+        fs::create_dir_all(&userdisk).unwrap();
+        let script = userdisk.join("run.sh");
+        fs::write(&script, b"#!/bin/sh\necho ok\n").unwrap();
+        let link = userdisk.join("run.link");
+        symlink(&script, &link).unwrap();
+
+        let script_str = script.to_string_lossy().into_owned();
+        let link_str = link.to_string_lossy().into_owned();
+
+        chmod_entry_with_roots(&script_str, "0755", false, false, &userdisk, &[&userdisk]).unwrap();
+        let actual_mode = fs::metadata(&script).unwrap().permissions().mode() & 0o7777;
+        assert_eq!(actual_mode, 0o755);
+
+        let sub = userdisk.join("nested");
+        let child_file = sub.join("a.txt");
+        fs::create_dir_all(&sub).unwrap();
+        fs::write(&child_file, b"hi").unwrap();
+        fs::set_permissions(&child_file, fs::Permissions::from_mode(0o600)).unwrap();
+        chmod_entry_with_roots(
+            &sub.to_string_lossy(),
+            "0755",
+            false,
+            true,
+            &userdisk,
+            &[&userdisk],
+        )
+        .unwrap();
+        assert_eq!(fs::metadata(&child_file).unwrap().permissions().mode() & 0o7777, 0o755);
+
+        assert!(
+            chmod_entry_with_roots(&script_str, "0999", false, false, &userdisk, &[&userdisk])
+                .is_err()
+        );
+        assert!(
+            chmod_entry_with_roots(&script_str, "77777", false, false, &userdisk, &[&userdisk])
+                .is_err()
+        );
+        assert!(
+            chmod_entry_with_roots(&link_str, "0644", false, false, &userdisk, &[&userdisk])
+                .is_err()
+        );
+
+        let _ = fs::remove_dir_all(&temp);
+    }
+
+    #[test]
+    fn compresses_and_extracts_tar_gz_and_blocks_unsafe_members() {
+        let temp = std::env::temp_dir().join(format!(
+            "ydopen-files-archive-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let userdisk = temp.join("userdisk");
+        let src_dir = userdisk.join("docs");
+        let out_dir = userdisk.join("out");
+        fs::create_dir_all(&src_dir).unwrap();
+        fs::create_dir_all(&out_dir).unwrap();
+        fs::write(src_dir.join("note.txt"), b"hello archive").unwrap();
+
+        let archive_path = userdisk.join("docs.tar.gz");
+        let compressed = compress_entries_with_roots(
+            &[src_dir.to_string_lossy().into_owned()],
+            &archive_path.to_string_lossy(),
+            false,
+            &userdisk,
+            &[&userdisk],
+        )
+        .unwrap();
+        assert!(compressed.ok);
+        assert!(archive_path.is_file());
+
+        let extracted = extract_archive_with_roots(
+            &archive_path.to_string_lossy(),
+            &out_dir.to_string_lossy(),
+            false,
+            &userdisk,
+            &[&userdisk],
+        )
+        .unwrap();
+        assert!(extracted.ok);
+        assert_eq!(
+            fs::read(out_dir.join("docs").join("note.txt")).unwrap(),
+            b"hello archive"
+        );
+
+        assert!(validate_tar_member_list("docs/note.txt\n").is_ok());
+        assert!(validate_tar_member_list("../evil.txt\n").is_err());
+        assert!(validate_tar_member_list("/etc/passwd\n").is_err());
 
         let _ = fs::remove_dir_all(&temp);
     }

@@ -1,4 +1,4 @@
-import { Plus } from 'lucide-react';
+import { Archive, Plus } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import type { BackupVerificationResult, LocalOtaPackage, PostFlashAction } from '../../shared/ipc.js';
 import { desktopApi } from '../api.js';
@@ -13,7 +13,7 @@ import {
   type FlashTargetKey,
   type LibraryKey,
 } from './system/libraryModel.js';
-import { isActiveSlotSafe, resolveNextStep } from './system/nextStep.js';
+import { hasUsbControl, isActiveSlotSafe, nextStepForSnapshot } from './system/nextStep.js';
 import type { SystemActionProps } from './system/types.js';
 import { emptyUpgradeDraft, type UpgradeDraft } from './system/UpgradeGoldenView.js';
 import type { SystemJob } from './system/useSystemJob.js';
@@ -26,9 +26,7 @@ export interface SystemBackupModuleProps extends Omit<SystemActionProps, 'hasCon
 export function SystemBackupModule({ job, onDismissJob, ...props }: SystemBackupModuleProps) {
   const { snapshot, busyLabel, onRunAction, onRefresh, onNotice } = props;
   const overview = snapshot.root.overview;
-  const isWireless = snapshot.connection.transport === 'wireless';
-  const hasControl =
-    !isWireless && Boolean(snapshot.agent.reachable || snapshot.root.authenticated);
+  const hasControl = hasUsbControl(snapshot);
   const actions: SystemActionProps = { ...props, hasControl };
 
   const [library, setLibrary] = useState<LibraryState | null>(null);
@@ -37,20 +35,16 @@ export function SystemBackupModule({ job, onDismissJob, ...props }: SystemBackup
   const [verification, setVerification] = useState<BackupVerificationResult | null>(null);
   const [upgradeDraft, setUpgradeDraft] = useState<UpgradeDraft | null>(null);
 
-  // 首次切入魔改系统后，备用槽仍是原厂：默认改为只同步、不切槽
+  // 首次切入硬化系统后，备用槽仍是原厂：默认改为只同步、不切槽
   useEffect(() => {
     if (snapshot.connection.standbySlotNeedsSync) setPostFlashAction('sync-standby-only');
   }, [snapshot.connection.standbySlotNeedsSync]);
 
   const goldens = snapshot.backups.filter((b) => b.isGoldenStock);
+  const dailyBackupsCount = snapshot.backups.length - goldens.length;
+  const derivedImagesCount = snapshot.derivedImages.length;
   const flashTarget = resolveFlashTarget(chosenTarget, snapshot.backups, snapshot.derivedImages);
-  const nextStep = resolveNextStep({
-    overview,
-    isWireless,
-    hasControl,
-    goldenCount: goldens.length,
-    imageCount: snapshot.derivedImages.length,
-  });
+  const nextStep = nextStepForSnapshot(snapshot);
 
   const openLibrary = (view: LibraryView = { name: 'browse' }, selected: LibraryKey | null = null) =>
     setLibrary({ mode: 'manage', view, selected });
@@ -94,6 +88,7 @@ export function SystemBackupModule({ job, onDismissJob, ...props }: SystemBackup
     nextAction = (
       <Button
         type="button"
+        size="sm"
         disabled={jobRunning}
         onClick={() => openLibrary({ name: 'create-backup' })}
       >
@@ -102,7 +97,13 @@ export function SystemBackupModule({ job, onDismissJob, ...props }: SystemBackup
     );
   } else if (nextStep === 'link-golden') {
     nextAction = (
-      <Button type="button" variant="outline" disabled={Boolean(busyLabel)} onClick={linkBackup}>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        disabled={Boolean(busyLabel)}
+        onClick={linkBackup}
+      >
         关联已有备份…
       </Button>
     );
@@ -111,6 +112,7 @@ export function SystemBackupModule({ job, onDismissJob, ...props }: SystemBackup
     nextAction = (
       <Button
         type="button"
+        size="sm"
         disabled={jobRunning}
         onClick={() =>
           openLibrary({ name: 'build-image', goldenDir: backupDir }, `stock:${backupDir}`)
@@ -122,13 +124,19 @@ export function SystemBackupModule({ job, onDismissJob, ...props }: SystemBackup
   }
 
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex flex-col gap-4">
       <StatusPanel
         overview={overview}
         nextStep={nextStep}
-        action={
+        libraryCounts={{
+          goldens: goldens.length,
+          images: derivedImagesCount,
+          backups: dailyBackupsCount,
+        }}
+        headerActions={
           <>
-            <Button type="button" variant="outline" onClick={() => openLibrary()}>
+            <Button type="button" variant="outline" size="sm" onClick={() => openLibrary()}>
+              <Archive className="size-3.5" />
               管理备份与镜像
             </Button>
             {/* “创建母盘”打开的就是新建备份，不重复放两个入口 */}
@@ -136,15 +144,16 @@ export function SystemBackupModule({ job, onDismissJob, ...props }: SystemBackup
               <Button
                 type="button"
                 variant="outline"
+                size="sm"
                 onClick={() => openLibrary({ name: 'create-backup' })}
               >
-                <Plus />
+                <Plus className="size-3.5" />
                 新建备份
               </Button>
             )}
-            {nextAction}
           </>
         }
+        nextAction={nextAction}
       />
 
       {job && (

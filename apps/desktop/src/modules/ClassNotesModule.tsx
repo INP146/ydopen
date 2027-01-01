@@ -26,6 +26,7 @@ import { desktopApi } from '../api.js';
 import { Badge } from '../components/ui/badge.js';
 import { Button } from '../components/ui/button.js';
 import { Input } from '../components/ui/input.js';
+import { Tooltip, TooltipContent, TooltipTrigger } from '../components/ui/tooltip.js';
 import { cn } from '../lib/utils.js';
 
 export interface ClassNotesModuleProps {
@@ -196,15 +197,20 @@ export function ClassNotesModule({
           </p>
         </div>
 
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={!deviceReady || loading || Boolean(busyLabel)}
-          onClick={() => void loadNotes()}
-        >
-          <RefreshCw className={cn('size-3.5', loading && 'animate-spin')} />
-          刷新
-        </Button>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              disabled={!deviceReady || loading || Boolean(busyLabel)}
+              aria-label="刷新课堂笔记"
+              onClick={() => void loadNotes()}
+            >
+              <RefreshCw className={cn('size-3.5', loading && 'animate-spin')} />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>刷新</TooltipContent>
+        </Tooltip>
       </div>
 
       {/* 主体 */}

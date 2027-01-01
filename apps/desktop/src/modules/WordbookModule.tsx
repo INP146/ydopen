@@ -42,6 +42,7 @@ import {
   SelectValue,
 } from '../components/ui/select.js';
 import { Tabs, TabsList, TabsTrigger } from '../components/ui/tabs.js';
+import { Tooltip, TooltipContent, TooltipTrigger } from '../components/ui/tooltip.js';
 import { cn } from '../lib/utils.js';
 
 export interface WordbookModuleProps {
@@ -337,12 +338,12 @@ export function WordbookModule({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
           {activeTab === 'wordbook' && data?.activeTable && (
             <>
               <Button
                 size="sm"
-                variant={showAddForm ? 'secondary' : 'default'}
+                variant={showAddForm ? 'secondary' : 'outline'}
                 disabled={!deviceReady || Boolean(busyLabel)}
                 onClick={() => setShowAddForm((v) => !v)}
               >
@@ -366,43 +367,48 @@ export function WordbookModule({
               type="button"
               disabled={!deviceReady || filteredEntries.length === 0 || Boolean(busyLabel)}
               onClick={() => handleExport('csv')}
-              className="inline-flex h-8 cursor-pointer items-center gap-1 px-2.5 text-xs text-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-45"
+              className="inline-flex h-7 cursor-pointer items-center gap-1 px-2.5 text-xs text-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-45"
               title="导出为 Excel 兼容的 UTF-8 CSV"
             >
               <Download className="size-3" />
               CSV
             </button>
-            <span className="h-4 w-px bg-border" />
+            <span className="h-3.5 w-px bg-border" />
             <button
               type="button"
               disabled={!deviceReady || filteredEntries.length === 0 || Boolean(busyLabel)}
               onClick={() => handleExport('markdown')}
-              className="inline-flex h-8 cursor-pointer items-center px-2.5 text-xs text-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-45"
+              className="inline-flex h-7 cursor-pointer items-center px-2.5 text-xs text-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-45"
               title="导出为 Markdown 表格"
             >
               MD
             </button>
-            <span className="h-4 w-px bg-border" />
+            <span className="h-3.5 w-px bg-border" />
             <button
               type="button"
               disabled={!deviceReady || filteredEntries.length === 0 || Boolean(busyLabel)}
               onClick={() => handleExport('anki')}
-              className="inline-flex h-8 cursor-pointer items-center px-2.5 text-xs text-sky-600 transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-45 dark:text-sky-300"
+              className="inline-flex h-7 cursor-pointer items-center px-2.5 text-xs text-sky-600 transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-45 dark:text-sky-300"
               title="导出为 Anki 制表符卡片（可直接导入 Anki）"
             >
               Anki
             </button>
           </div>
 
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={!deviceReady || loading || Boolean(busyLabel)}
-            onClick={() => void loadData(data?.activeTable ?? undefined)}
-          >
-            <RefreshCw className={cn('size-3.5', loading && 'animate-spin')} />
-            刷新
-          </Button>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                disabled={!deviceReady || loading || Boolean(busyLabel)}
+                aria-label="刷新词本与历史"
+                onClick={() => void loadData(data?.activeTable ?? undefined)}
+              >
+                <RefreshCw className={cn('size-3.5', loading && 'animate-spin')} />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>刷新</TooltipContent>
+          </Tooltip>
         </div>
       </div>
 
@@ -412,23 +418,23 @@ export function WordbookModule({
           value={activeTab}
           onValueChange={(v) => setActiveTab(v as WordbookDatasetTab)}
         >
-          <TabsList className="h-9">
+          <TabsList>
             <TabsTrigger value="wordbook">
               <BookOpen className="size-3.5" />
               <span>生词本</span>
               {data && (
-                <Badge variant="secondary" className="h-4 px-1.5 py-0 text-[10px]">
+                <span className="font-mono text-[10.5px] text-muted-foreground tabular-nums">
                   {data.words.length}
-                </Badge>
+                </span>
               )}
             </TabsTrigger>
             <TabsTrigger value="history">
               <History className="size-3.5" />
               <span>查词历史</span>
               {data && (
-                <Badge variant="secondary" className="h-4 px-1.5 py-0 text-[10px]">
+                <span className="font-mono text-[10.5px] text-muted-foreground tabular-nums">
                   {data.history.length}
-                </Badge>
+                </span>
               )}
             </TabsTrigger>
           </TabsList>
@@ -442,7 +448,7 @@ export function WordbookModule({
               value={data?.activeTable ?? ''}
               onValueChange={(v) => setPreferredTable(v)}
             >
-              <SelectTrigger className="h-8 w-[210px] text-xs">
+              <SelectTrigger className="h-7 w-[210px] text-xs">
                 <SelectValue placeholder="选择词本表" />
               </SelectTrigger>
               <SelectContent>

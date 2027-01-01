@@ -27,6 +27,7 @@ import { desktopApi } from '../api.js';
 import { Badge } from '../components/ui/badge.js';
 import { Button } from '../components/ui/button.js';
 import { Tabs, TabsList, TabsTrigger } from '../components/ui/tabs.js';
+import { Tooltip, TooltipContent, TooltipTrigger } from '../components/ui/tooltip.js';
 import { usePrivacy } from '../lib/privacyContext.js';
 import { cn } from '../lib/utils.js';
 
@@ -344,11 +345,11 @@ export function PhotosModule({
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
           {activeSource === 'pictures' && (
             <Button
               size="sm"
-              variant="default"
+              variant="outline"
               disabled={!deviceReady || Boolean(busyLabel)}
               onClick={handleImportPick}
             >
@@ -375,15 +376,20 @@ export function PhotosModule({
             {selectMode ? '退出多选' : '批量管理'}
           </Button>
 
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={!deviceReady || loading || Boolean(busyLabel)}
-            onClick={() => void loadPhotos(activeSource)}
-          >
-            <RefreshCw className={cn('size-3.5', loading && 'animate-spin')} />
-            刷新
-          </Button>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                disabled={!deviceReady || loading || Boolean(busyLabel)}
+                aria-label="刷新相册"
+                onClick={() => void loadPhotos(activeSource)}
+              >
+                <RefreshCw className={cn('size-3.5', loading && 'animate-spin')} />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>刷新</TooltipContent>
+          </Tooltip>
         </div>
       </div>
 
@@ -393,7 +399,7 @@ export function PhotosModule({
           value={activeSource}
           onValueChange={(v) => setActiveSource(v as PhotoAlbumSourceId)}
         >
-          <TabsList className="h-9">
+          <TabsList>
             {(
               [
                 { id: 'pictures', fallbackLabel: '词典笔相册' },
@@ -409,9 +415,9 @@ export function PhotosModule({
                   <Icon className="size-3.5" />
                   <span>{meta?.label ?? fallbackLabel}</span>
                   {meta && (
-                    <Badge variant="secondary" className="h-4 px-1.5 py-0 text-[10px]">
+                    <span className="font-mono text-[10.5px] text-muted-foreground tabular-nums">
                       {meta.count}
-                    </Badge>
+                    </span>
                   )}
                 </TabsTrigger>
               );

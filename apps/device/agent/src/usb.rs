@@ -1,7 +1,7 @@
 use crate::logging;
 use crate::paths::{
-    ADB_AUTHORIZED_KEYS_FILE, ADB_CONFIG_DIR, ROOTFS_FALLBACK_ADBD_BIN,
-    ROOTFS_FALLBACK_ADB_KEYS_FILE, USERDISK_ADBD_BIN,
+    ADB_AUTHORIZED_KEYS_FILE, ADB_CONFIG_DIR, LOGS_DIR, ROOTFS_FALLBACK_ADBD_BIN,
+    ROOTFS_FALLBACK_ADB_KEYS_FILE, RUNTIME_DIR, USERDISK_ADBD_BIN,
 };
 use crate::proc::{CommandDaemonExt, CommandTimeoutExt, ACTION_TIMEOUT, QUERY_TIMEOUT};
 use crate::services::{self, Observation, Service, ServiceState};
@@ -491,9 +491,21 @@ fn is_usb_gadget_converged(desired_adb_active: bool) -> bool {
     mtp_bound && adb_bound == desired_adb_active && udc_bound && adbd_running == desired_adb_active
 }
 
+fn resolve_adbd_log_path() -> String {
+    let target = if fs::create_dir_all(LOGS_DIR).is_ok() {
+        Path::new(LOGS_DIR).join("adbd.log")
+    } else {
+        let _ = fs::create_dir_all(RUNTIME_DIR);
+        Path::new(RUNTIME_DIR).join("adbd.log")
+    };
+    target.to_string_lossy().into_owned()
+}
+
 fn start_background_daemon(bin: &str, shell_redirect_log: Option<&str>) -> Result<(), String> {
     let redirect = match shell_redirect_log {
-        Some(log_path) => format!(">{log_path} 2>&1 </dev/null"),
+        // Use append mode (`O_APPEND`) so copy-truncate log rotation and in-place clearing
+        // continue writing from offset 0 without breaking the open descriptor.
+        Some(log_path) => format!(">>{log_path} 2>&1 </dev/null"),
         None => String::from(">/dev/null 2>&1 </dev/null"),
     };
     let script = format!(
@@ -637,7 +649,8 @@ fn reconfigure_usb_gadget(enable_adb: bool) -> Result<(), String> {
         }
 
         let adbd_bin = resolve_ydopen_adbd()?;
-        start_background_daemon(&adbd_bin.to_string_lossy(), None)?;
+        let adbd_log = resolve_adbd_log_path();
+        start_background_daemon(&adbd_bin.to_string_lossy(), Some(&adbd_log))?;
         let ep1_path = Path::new(USB_FFS_ADB_DIR).join("ep1");
         let ep2_path = Path::new(USB_FFS_ADB_DIR).join("ep2");
         let ep_deadline = Instant::now() + Duration::from_millis(1500);
