@@ -21,7 +21,6 @@ import {
   ShieldAlert,
   ShieldCheck,
   Terminal,
-  Trash2,
   Unplug,
   Usb,
   Wifi,
@@ -421,7 +420,14 @@ export function OverviewModule({
                 </CardDescription>
               </div>
             </div>
-            <Badge variant="info">{wirelessDevices.length} 台已配对</Badge>
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              onClick={() => onNavigate('access')}
+            >
+              管理配对
+            </Button>
           </CardHeader>
           <CardContent className="flex flex-col gap-2.5">
             {wirelessDevices.map((dev) => {
@@ -489,23 +495,6 @@ export function OverviewModule({
                     >
                       <Wifi className="size-3" />
                       无线连接
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-sm"
-                      aria-label="移除无线配对"
-                      disabled={Boolean(busyLabel)}
-                      className="text-muted-foreground hover:bg-red-500/10 hover:text-red-600 dark:hover:text-red-300"
-                      onClick={() =>
-                        void onRunAction('移除无线配对', async () => {
-                          const next = await desktopApi().removeWirelessDevice(dev.id);
-                          onSnapshotChange(next);
-                          onNotice('已移除该设备的无线配对记录');
-                        })
-                      }
-                    >
-                      <Trash2 className="size-3.5" />
                     </Button>
                   </div>
                 </div>
@@ -1316,17 +1305,9 @@ export function OverviewModule({
                     type="button"
                     variant="outline"
                     size="xs"
-                    disabled={Boolean(busyLabel)}
-                    onClick={() =>
-                      void onRunAction('配对无线 SSH 隧道', async () => {
-                        const res = await desktopApi().pairWirelessDevice();
-                        onSnapshotChange(res.snapshot);
-                        onNotice('无线 SSH 隧道配对完成！拔掉数据线后可在首页一键无线连接。');
-                      })
-                    }
+                    onClick={() => onNavigate('access')}
                   >
-                    <Wifi className="size-3" />
-                    {currentPairedWireless ? '刷新配对' : '一键配对无线'}
+                    {currentPairedWireless ? '管理配对' : '去配对'}
                   </Button>
                 </div>
               ) : (

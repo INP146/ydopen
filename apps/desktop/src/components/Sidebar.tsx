@@ -3,6 +3,7 @@ import {
   FileText,
   FolderOpen,
   HardDrive,
+  KeyRound,
   LayoutDashboard,
   Server,
   Settings2,
@@ -108,7 +109,7 @@ export function Sidebar({ activeModule, snapshot, onSelectModule }: SidebarProps
     {
       key: 'services',
       title: '系统服务',
-      subtitle: 'SSH · ADB · 免密 · 防清退',
+      subtitle: 'SSH · ADB · 防清退',
       icon: Server,
       badgeText: agentOnline
         ? servicesAttention
@@ -122,6 +123,12 @@ export function Sidebar({ activeModule, snapshot, onSelectModule }: SidebarProps
         : agentOnline
           ? 'success'
           : 'secondary',
+    },
+    {
+      key: 'access',
+      title: '连接与授权',
+      subtitle: '无线配对 · SSH / ADB 公钥',
+      icon: KeyRound,
     },
     {
       key: 'system',
