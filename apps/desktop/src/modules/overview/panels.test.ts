@@ -99,6 +99,8 @@ describe('overviewPanels', () => {
     expect(slots.slots[0].active).toBe(false);
     expect(slots.slots[1].active).toBe(true);
     expect(slots.slots[1].confirmed).toBe(false);
+    expect(slots.slots[1].systemLabel).toBe('demo r2');
+    expect(slots.slots[0].systemLabel).toBe('Ydopen');
     expect(slots.alert?.text).toBe('启动未确认');
   });
 

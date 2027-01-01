@@ -183,7 +183,7 @@ function slotsPanel(snapshot: AppSnapshot): SlotsPanelData | null {
       hardened === true ? 'ydopen' : hardened === false ? 'stock' : 'unknown';
     const systemLabel =
       hardened === true
-        ? `Ydopen${recipe ? ` ${recipe.slice(recipe.lastIndexOf(' ') + 1)}` : ''}`
+        ? (recipe ?? 'Ydopen')
         : hardened === false
           ? '原厂系统'
           : '未识别';
