@@ -35,5 +35,7 @@
 
 核心离线升级链路（主机侧 `ydopen-hpatchz` 工具链、`ydimg` 安全门禁、离线母盘合成、闲置槽 `boot_<inactive>` 写入门禁、CLI 与桌面端「系统与备份」面板）已落地，详见 [docs/ota-upgrade.md](ota-upgrade.md) 与 [docs/firmware-compatibility.md](firmware-compatibility.md)。剩余待办：
 
-1. **可选：设备端受控拉包适配层（`ota_mgr` + `ubus`）**
-   - **目标**：按 [docs/ota-upgrade.md](ota-upgrade.md) 第 3.2 节在后端与「系统与备份」面板增加可选入口——临时拉起原厂 `ota_mgr` 走 `ubus` 仅执行 `init → chk_ver → start_dl`（严禁调用 `start_inst` 或 `ota_hal_test`），下载完成后立刻终止进程、拉回 `/userdisk/update_ota.img` 并删除设备端临时文件，接回离线核验流水线；若上游接口变更则 fail-closed 提示改用手动导入。
+1. **可选：在线取包（设备查版本 + 电脑下载）**
+   - **目标**：按 [docs/ota-upgrade.md](ota-upgrade.md) 第 4.3 节，由 `ydopen-agent` 临时拉起原厂 `ota_mgr` 只执行 `init → chk_ver` 取得包地址，桌面端经用户确认后下载并接回离线核验流水线；接口不符时 fail-closed，提示改用手动导入。
+   - **红线**：严禁发送 `start_dl`（会自动刷写闲置槽，见同文第 1.2 节）或运行 `ota_hal_test`。
+   - **待实测**：`4.61.0` 目前查询结果为无新版本，「有更新」分支需等服务端推送后在真机验证，此前只能用合成数据测试。
