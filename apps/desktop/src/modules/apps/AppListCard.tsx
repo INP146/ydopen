@@ -161,7 +161,7 @@ export function AppListCard({
       )}
 
       {/* 顶部标题与核心操作 */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 px-5 pt-4 pb-3">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 px-5 py-3.5">
         <div className="flex items-baseline gap-2">
           <h2 className="text-[14.5px] font-semibold tracking-tight text-foreground">
             已安装应用
