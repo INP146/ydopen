@@ -2,7 +2,7 @@
 
 本文记录基于有道 X8（`YDPX8-1 CHN PLUS`）实机固件调研得到的原厂 OTA 架构与包格式，并定义 Ydopen 面向开源合规与防脆演进的**「官方固件离线核验与平滑升级」**工作流设计方案。
 
-> **状态说明**：离线核验、主机侧 `ydopen-hpatchz` 合成新版原厂母盘、闲置槽 `boot_<inactive>` 受控同步门禁、CLI（`ydopen ota inspect / synthesize`）与桌面端「系统与备份」升级面板均已落地；可选的「设备查版本 + 电脑下载」在线取包只完成了电脑端下载与核验，笔端查版本尚未实现（原厂 `start_dl` 会直接刷写闲置槽，不可用于取包，见第 1.2 节）。各官方版本的实测兼容性矩阵与逐版本文件变更详见 [docs/firmware-compatibility.md](firmware-compatibility.md)，原厂底座与 A/B 槽安全红线详见 [docs/overview.md](overview.md) 与 [docs/architecture.md](architecture.md)。
+> **状态说明**：离线核验、主机侧 `ydopen-hpatchz` 合成新版原厂母盘、闲置槽 `boot_<inactive>` 受控同步门禁、CLI（`ydopen ota inspect / synthesize`）与桌面端「系统与备份」升级面板均已落地；可选的「设备查版本 + 电脑下载」在线取包已在 `4.61.0` 真机走通（原厂 `start_dl` 会直接刷写闲置槽，不可用于取包，见第 1.2 节）。各官方版本的实测兼容性矩阵与逐版本文件变更详见 [docs/firmware-compatibility.md](firmware-compatibility.md)，原厂底座与 A/B 槽安全红线详见 [docs/overview.md](overview.md) 与 [docs/architecture.md](architecture.md)。
 
 ---
 
@@ -28,7 +28,7 @@
 
 ### 1.2 控制面：`start_dl` 会自动刷写，不是「仅下载」
 
-设备内置标准 OpenWrt `/usr/bin/ubus` 与 `ubusd`。控制事件为 `yd_ota_mgr.control`，状态回调为 `yd_ota_mgr.status`，消息体为 JSON，例如 `ubus send yd_ota_mgr.control '{"action":"chk_ver"}'`。以下结论来自 `4.61.0` 的 `ota_mgr`，其中 `init` / `chk_ver`（无更新分支）已实机验证，其余为反汇编静态分析，未在真机触发：
+设备内置标准 OpenWrt `/usr/bin/ubus` 与 `ubusd`。控制事件为 `yd_ota_mgr.control`，状态回调为 `yd_ota_mgr.status`，消息体为 JSON，例如 `ubus send yd_ota_mgr.control '{"action":"chk_ver"}'`。以下结论来自 `4.61.0` 的 `ota_mgr`，其中 `init` / `chk_ver`（有更新与无更新分支）已实机验证，其余为反汇编静态分析，未在真机触发：
 
 | 动作 | 实际行为 |
 | --- | --- |
@@ -41,6 +41,8 @@
 
 - **`chk_ver` 回执的 `status`**：`2` 有新版本，`0` 无新版本，`-1` 一般错误，`-3` 为 `dmgr_check_version` 返回值小于 `-500` 的错误。无新版本时 `version_name` 为当前版本，`ota_shm_data` 中可能仍留有**上一次**更新的地址，因此只能在本次回执为 `2` 时读取。
 - **原厂进程会参与**：实测 `ota_mgr` 上线后会收到其他原厂进程发来的 `get_pkg_status`（发送方未确认，`miniapp`、`SoundPlayer`、`SoundRecord` 均加载了 `libydhal_ota.so`）；有新版本时它们是否会自行发送 `start_dl` 尚未确认，必须按会发送处理。
+- **查询结果取决于网络**：同一支笔、同样的查询，域名解析到不同官方节点时，一个返回无新版本，另一个返回 `4.61.1`。因此 `0` 只表示当前节点未提供更新，界面不得写成「已是最新」。
+- **每次只返回下一跳**：官方包为增量包，`4.61.0` 查到的是 `4.61.0 → 4.61.1`；后续版本需升级后再查，或手动导入多个连续包。
 - **证书校验会降级**：`ota_mgr` 首次 TLS 校验失败后会跳过校验继续连接，因此返回的地址与 MD5 不能视为可信来源。
 - **退出行为**：空闲约 5 分钟自动退出；响应 `SIGINT` / `SIGUSR1` / `SIGUSR2` 正常退出。
 
@@ -137,20 +139,21 @@ flowchart LR
   1. 校验源原厂母盘必须为已通过 SHA-256 校验的 `golden-stock`；
   2. 依次调用 `ydopen-hpatchz` 对 `system.erofs` 应用差分补丁（或校验全量载荷），每跳均核对输出文件长度与 EROFS superblock（`magic = 0xe0f5e1e2`、`blocks × blockSize === 文件长度`）；
   3. 结果落盘为一份全新的原厂母盘备份目录（`$YDOPEN_HOME/backups/stock-<targetVersion>-ota-<timestamp>/`），包含纯净新版 `rootfs.erofs`、最新提取的 `boot.emmc`（如有）及完整 `backup-manifest.json`（附 `otaSource` 溯源字段，原母盘一字不改）。
-- **在线取包适配（可选，电脑下载已实现，笔端查版本未实现）**：
-  - **笔端查版本（`ydopen-agent`）**：
+- **在线取包适配（可选）**：
+  - **笔端查版本（`ydopen-agent` 的 `src/ota.rs`，`POST /ota/check`，独立互斥锁，不占管理路由）**：
     1. 确认 `ota_mgr` / `ota_download` 均未运行，且 `/tmp/install.img`、`/tmp/install_ota` 不存在，否则中止；
     2. 备份 `/userdata/cfg/ota_shm_data`，并在 tmpfs 中把 `/tmp/install.img` 占为目录、`/tmp/install_ota` 占为普通文件，使其他原厂进程即便发送 `start_dl` 也无法解包、挂载和执行安装器；
     3. 按 `runOtaMgr` 补齐 `/var/` 证书与日志配置，带 `SLOT` 环境变量限时拉起 `ota_mgr`，只发送 `init` 与 `chk_ver`；
     4. 取得结果、超时或出错后停止自己拉起的进程，确认安装器未运行后再还原状态文件并移除占位与临时文件；Agent 重启后也要完成同样的清理；
-    5. 只向桌面端返回版本、说明、地址、大小与 MD5；`ota_mgr` 原始日志含产品密钥，不得落盘或回传。
-  - **电脑下载（`otaDownloadService.ts`，已实现，待笔端查版本接入后开放 CLI 与界面入口）**：
+    5. 改动前先在 `/run/ydopen/ota-check/` 记录现场，`ota_mgr` 随 Agent 进程退出（`PR_SET_PDEATHSIG`），中途崩溃由下次启动还原；
+    6. 从 `ota_shm_data` 中只取服务端 JSON，并与当次回执的版本、大小、MD5 逐项核对；`ota_mgr` 原始日志含产品密钥，直接丢弃。
+  - **电脑下载（`otaDownloadService.ts`；包地址只留在主进程内存，界面只拿到摘要）**：
     1. 更新信息按不可信输入校验：仅接受 HTTPS 公网域名，拒绝登录凭据、IP 与本机地址；`NODE_TLS_REJECT_UNAUTHORIZED=0` 时拒绝下载；
     2. 下载前展示域名、版本和大小，由用户确认；实际域名须与确认的一致，重定向到其他域名或降级到 HTTP 一律中止；
     3. 以 `Range` 断点续传到 `$YDOPEN_HOME/ota-packages/<版本>-<MD5>.img.part`，核对大小、MD5 与包头版本后再改名，不一致则删除；MD5 只证明下载完整，不代表来源可信；
     4. 下载结果与本地导入走同一条 `auditOtaPackageChain` 核验与合成流水线，不设捷径。
-  - **已验证**：`4.61.0` 真机 `init → chk_ver` 无更新分支与现场还原；设备留存的旧包地址可从电脑经证书校验直接分段读取（`206`），包头为 `YDIH` / `YDII`。
-  - **待验证**：服务端推送新版本时的 `status: "2"` 分支、新地址的有效期，以及 `4.61.1+` 的 `ota_mgr`（二进制已更新）是否行为一致。
+  - **已验证**：`4.61.0` 真机经 `ydopen-agent` 与 CLI 走通「查询 → 确认域名 → 下载 `4.61.1` → 离线核验」，有更新、无更新与查询超时三种情况下状态文件、`misc` 与临时文件均还原。其中有更新分支是测试时临时替换笔端 `/etc/hosts`、指向提供更新的官方节点得到的，正式代码不含换节点逻辑。
+  - **待验证**：真机上查询中途 Agent 崩溃后的现场还原（目前只有单元测试），以及 `4.61.1+` 的 `ota_mgr`（二进制已更新）是否行为一致。
 
 ### 4.4 闲置槽 `boot` 受控同步：`partitionSafety.ts` + `hardPersistenceService.ts`
 - 在 `apps/desktop/electron/partitionSafety.ts` 新增 `assertWritableInactiveBootSlot`：
@@ -160,6 +163,8 @@ flowchart LR
 
 ### 4.5 CLI 与桌面端 UI 入口
 - **CLI（`apps/desktop/electron/cli.ts`）**：
+  - `ydopen ota check`：由词典笔查询更新，输出版本、域名与大小；
+  - `ydopen ota download --confirm-host <域名>`：重新查询，域名一致时下载并核验；
   - `ydopen ota inspect <pkg1.img> [pkg2.img...]`：离线解析包头、版本链与安全审计报告；
   - `ydopen ota synthesize --base <backupId> <pkg1.img> [pkg2.img...]`：基于指定原厂母盘离线合成新版原厂母盘。
 - **桌面端 UI**：收口在现有「系统与备份」模块内，新增「官方固件离线升级」面板（选基线母盘 → 导入本地 `.img`（或可选的在线取包） → 查看安全核验清单 → 一键离线合成新母盘 → 衔接现有派生镜像与闲置槽刷机台）。

@@ -40,8 +40,10 @@ import {
   type MiniappCompanionStatus,
   type MiniappGuardControlAction,
   type OtaDownloadProgressEvent,
+  type OtaDownloadResult,
   type OtaInspectReport,
   type OtaPackageOffer,
+  type OtaPackageOfferSummary,
   type OtaSynthesisProgressEvent,
   type OtaSynthesisResult,
   type PairedWirelessDevice,
@@ -90,7 +92,7 @@ import {
   runSelectableBackup,
   verifyBackupDirectory,
 } from './backupService.js';
-import { downloadOtaPackage } from './otaDownloadService.js';
+import { downloadOtaPackage, summarizeOtaPackageOffer } from './otaDownloadService.js';
 import {
   inspectLocalOtaPackages,
   synthesizeOtaGoldenStockBackup,
@@ -197,6 +199,8 @@ const DISCONNECTED_AGENT: AgentLiveSummary = {
 export class DesktopBackend {
   readonly paths: PathsSummary;
   private cachedBackupCheck: { dir: string; result: BackupVerificationResult } | null = null;
+  private pendingOtaOffer: OtaPackageOffer | null = null;
+  private otaDownloadAbort: AbortController | null = null;
   private cachedAgentTunnel: {
     client: AdbClient;
     serial: string;
@@ -2569,25 +2573,50 @@ export class DesktopBackend {
     });
   }
 
-  /** 下载设备当次返回的官方更新包，并走与本地导入相同的离线核验。 */
-  async downloadAndInspectOtaPackage(
-    params: {
-      offer: OtaPackageOffer;
-      confirmedHost: string;
-      baseBackupDir?: string;
-      signal?: AbortSignal;
-    },
+  /** 查询结果只留在内存，界面只拿到供确认的摘要。 */
+  async checkOtaUpdate(): Promise<OtaPackageOfferSummary | null> {
+    this.pendingOtaOffer = null;
+    const session = await this.requireAgentSession();
+    const offer = await session.agentClient.checkOtaUpdate();
+    if (!offer) {
+      return null;
+    }
+    const summary = summarizeOtaPackageOffer(offer);
+    this.pendingOtaOffer = offer;
+    return summary;
+  }
+
+  /** 下载最近一次查询到的官方更新包，并走与本地导入相同的离线核验。 */
+  async downloadOtaUpdate(
+    params: { confirmedHost: string; baseBackupDir?: string },
     onProgress?: (event: OtaDownloadProgressEvent) => void,
-  ): Promise<{ packagePath: string; report: OtaInspectReport }> {
-    const packagePath = await downloadOtaPackage({
-      offer: params.offer,
-      confirmedHost: params.confirmedHost,
-      destDir: this.paths.otaPackagesDir,
-      signal: params.signal,
-      onProgress,
-    });
-    const report = await this.inspectOtaPackages([packagePath], params.baseBackupDir);
-    return { packagePath, report };
+  ): Promise<OtaDownloadResult> {
+    const offer = this.pendingOtaOffer;
+    if (!offer) {
+      throw new Error('没有可下载的更新，请先从词典笔查询');
+    }
+    if (this.otaDownloadAbort) {
+      throw new Error('更新包正在下载中');
+    }
+    const abort = new AbortController();
+    this.otaDownloadAbort = abort;
+    try {
+      const packagePath = await downloadOtaPackage({
+        offer,
+        confirmedHost: params.confirmedHost,
+        destDir: this.paths.otaPackagesDir,
+        signal: abort.signal,
+        onProgress,
+      });
+      const report = await this.inspectOtaPackages([packagePath], params.baseBackupDir);
+      return { packagePath, report };
+    } finally {
+      this.otaDownloadAbort = null;
+    }
+  }
+
+  cancelOtaDownload(): void {
+    this.otaDownloadAbort?.abort(new Error('已取消下载，进度已保留'));
   }
 
   async synthesizeOtaGoldenStock(

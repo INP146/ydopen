@@ -4,6 +4,7 @@ mod files;
 mod http_util;
 mod logging;
 mod miniapp;
+mod ota;
 mod paths;
 mod proc;
 mod screen;
@@ -70,6 +71,18 @@ fn handle_request(mut req: Request, started_at: Instant) {
     // Fast lane 3: Lightweight `/health` probe.
     if method == Method::Get && path == "/health" {
         let _ = req.respond(json_response(200, &system::get_health_status(started_at)));
+        return;
+    }
+
+    // 查询官方更新最长约 40 秒，使用自己的互斥锁并在独立线程执行，不阻塞管理路由。
+    if method == Method::Post && path == "/ota/check" {
+        thread::spawn(move || {
+            let response = match ota::check_update() {
+                Ok(res) => json_response(200, &res),
+                Err(msg) => error_response(400, msg),
+            };
+            let _ = req.respond(response);
+        });
         return;
     }
 
@@ -394,6 +407,9 @@ fn main() {
 fn run_worker(listen_addr: SocketAddr, first_start: bool) -> i32 {
     let listen_port = listen_addr.port();
     services::init_store_for_port(listen_port);
+    if listen_port == DEFAULT_AGENT_PORT {
+        ota::recover_interrupted_check();
+    }
 
     // Boot/initial reconciliation before binding `19461` so rescue SSH + USB ADB come up first.
     if first_start {

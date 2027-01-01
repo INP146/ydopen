@@ -32,7 +32,9 @@ import {
   type BackupVerificationResult,
   type HardPersistenceFlashResult,
   type HardPersistenceProgressEvent,
+  type OtaDownloadProgressEvent,
   type OtaInspectReport,
+  type OtaPackageOfferSummary,
   type OtaSynthesisProgressEvent,
   type PostFlashAction,
 } from '../../shared/ipc.js';
@@ -149,6 +151,8 @@ export function SystemBackupModule({
   const [otaLabel, setOtaLabel] = useState<string>('');
   const [otaReport, setOtaReport] = useState<OtaInspectReport | null>(null);
   const [otaProgress, setOtaProgress] = useState<OtaSynthesisProgressEvent | null>(null);
+  const [otaOffer, setOtaOffer] = useState<OtaPackageOfferSummary | null>(null);
+  const [otaDownload, setOtaDownload] = useState<OtaDownloadProgressEvent | null>(null);
 
   // --- 5. 高级维护折叠区 ---
   const [advancedOpen, setAdvancedOpen] = useState<boolean>(false);
@@ -161,6 +165,8 @@ export function SystemBackupModule({
       setOtaBaseGoldenDir(goldenBackups[0].backupDir);
     }
   }, [goldenBackups, selectedGoldenDir, otaBaseGoldenDir]);
+
+  useEffect(() => desktopApi().onOtaDownloadProgress(setOtaDownload), []);
 
   useEffect(() => {
     return desktopApi().onOtaSynthesisProgress((ev) => {
@@ -1442,11 +1448,11 @@ export function SystemBackupModule({
                   4. 官方固件离线核验与母盘升级
                 </CardTitle>
                 <CardDescription className="text-xs">
-                  纯主机端离线拆包核验（Secure Boot / FIT 签名 / 分区表 / 补丁基准），基于原厂母盘合成新版纯净母盘，不修改原母盘也不触碰真机。
+                  可导入本地更新包，或由词典笔查询后下载到电脑；随后在主机端离线拆包核验（Secure Boot / FIT 签名 / 分区表 / 补丁基准），基于原厂母盘合成新版纯净母盘，不修改原母盘也不触碰真机。
                 </CardDescription>
               </div>
             </div>
-            <Badge variant="outline">纯离线 · Fail-Closed 门禁</Badge>
+            <Badge variant="outline">离线核验 · Fail-Closed 门禁</Badge>
           </div>
         </CardHeader>
 
@@ -1523,6 +1529,27 @@ export function SystemBackupModule({
               选择官方更新包 (.img，可多选)…
             </Button>
 
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={
+                Boolean(busyLabel) || goldenBackups.length === 0 || !snapshot.agent.reachable
+              }
+              onClick={() =>
+                void onRunAction('从词典笔查询官方更新', async () => {
+                  const offer = await desktopApi().checkOtaUpdate();
+                  setOtaOffer(offer);
+                  if (!offer) {
+                    onNotice('当前未查到更新。结果取决于词典笔所在网络，不代表已是最新版本。');
+                  }
+                })
+              }
+            >
+              <RefreshCw />
+              从词典笔查询更新
+            </Button>
+
             {otaPackagePaths.length > 0 && (
               <Button
                 type="button"
@@ -1570,6 +1597,87 @@ export function SystemBackupModule({
               离线合成新版原厂母盘
             </Button>
           </div>
+
+          <AlertDialog
+            open={otaOffer !== null}
+            onOpenChange={(open) => {
+              if (!open) setOtaOffer(null);
+            }}
+          >
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>下载官方更新包 {otaOffer?.targetVersion}？</AlertDialogTitle>
+                <AlertDialogDescription>
+                  将从 <span className="font-mono">{otaOffer?.host}</span> 下载{' '}
+                  {formatBytes(otaOffer?.sizeBytes ?? 0)}{' '}
+                  到电脑并自动离线核验，不会刷写词典笔。请确认域名可信。
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              {otaOffer?.releaseNotes && (
+                <p className="max-h-40 overflow-y-auto whitespace-pre-wrap text-xs text-muted-foreground">
+                  {otaOffer.releaseNotes}
+                </p>
+              )}
+              <AlertDialogFooter>
+                <AlertDialogCancel>取消</AlertDialogCancel>
+                <AlertDialogAction
+                  onClick={() => {
+                    const host = otaOffer?.host;
+                    if (!host) return;
+                    void onRunAction('下载并核验官方更新包', async () => {
+                      setOtaProgress(null);
+                      try {
+                        const { packagePath, report } = await desktopApi().downloadOtaUpdate({
+                          confirmedHost: host,
+                          baseBackupDir: otaBaseGoldenDir || undefined,
+                        });
+                        setOtaPackagePaths([packagePath]);
+                        setOtaReport(report);
+                        onNotice(
+                          report.ok
+                            ? `更新包已下载并通过全部核验：${report.baseVersion ?? '?'} → ${report.targetVersion ?? '?'}`
+                            : '更新包已下载，但安全或兼容性核验未通过，请查看下方拦截项。',
+                        );
+                      } finally {
+                        setOtaDownload(null);
+                      }
+                    });
+                  }}
+                >
+                  确认下载
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
+
+          {otaDownload && (
+            <div className="flex flex-col gap-1.5 rounded-lg border border-border/80 bg-muted/40 p-3">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="font-medium text-foreground">
+                  {otaDownload.phase === 'downloading' ? '正在下载更新包…' : '正在核验更新包…'}
+                </span>
+                <div className="flex items-center gap-2">
+                  <span className="font-mono text-[11px] text-muted-foreground">
+                    {formatBytes(otaDownload.receivedBytes)} / {formatBytes(otaDownload.totalBytes)}
+                  </span>
+                  {otaDownload.phase === 'downloading' && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => void desktopApi().cancelOtaDownload()}
+                    >
+                      <X />
+                      取消
+                    </Button>
+                  )}
+                </div>
+              </div>
+              <Progress
+                value={Math.round((otaDownload.receivedBytes / otaDownload.totalBytes) * 100)}
+              />
+            </div>
+          )}
 
           {otaProgress && (
             <div className="flex flex-col gap-1.5 rounded-lg border border-border/80 bg-muted/40 p-3">

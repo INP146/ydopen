@@ -237,6 +237,11 @@ fn parse_cmdline() -> (String, String) {
     (slot, root_dev)
 }
 
+/// 当前运行槽后缀（`_a` / `_b`），与原厂 `SLOT` 环境变量一致。
+pub fn active_slot_suffix() -> String {
+    parse_cmdline().0
+}
+
 fn parse_os_version() -> String {
     let text = fs::read_to_string("/Version").unwrap_or_default();
     for line in text.lines() {
@@ -456,7 +461,7 @@ pub(crate) fn read_wifi_ips() -> Vec<String> {
     ips
 }
 
-fn is_process_running_by_name(target_name: &str) -> bool {
+pub fn is_process_running_by_name(target_name: &str) -> bool {
     let Ok(entries) = fs::read_dir("/proc") else {
         return false;
     };

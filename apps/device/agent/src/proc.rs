@@ -233,7 +233,14 @@ mod tests {
         assert!(status.success());
 
         drop(listener);
-        TcpListener::bind(addr)
-            .expect("port must not remain held by background daemon grandchild");
+        // 并行用例的子进程在 fork 到 exec 之间会短暂持有该 FD；真正泄漏则会占用满 2 秒。
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while let Err(err) = TcpListener::bind(addr) {
+            assert!(
+                Instant::now() < deadline,
+                "port must not remain held by background daemon grandchild: {err}"
+            );
+            thread::sleep(Duration::from_millis(20));
+        }
     }
 }

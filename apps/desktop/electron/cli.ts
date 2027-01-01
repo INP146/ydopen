@@ -244,6 +244,7 @@ async function main(): Promise<void> {
       const pkgPaths: string[] = [];
       let baseDir: string | undefined;
       let label: string | undefined;
+      let confirmedHost: string | undefined;
       for (let i = 0; i < args.length; i += 1) {
         const arg = args[i]!;
         if (arg === '--base' && args[i + 1]) {
@@ -252,9 +253,37 @@ async function main(): Promise<void> {
         } else if (arg === '--label' && args[i + 1]) {
           label = args[i + 1]!;
           i += 1;
+        } else if (arg === '--confirm-host' && args[i + 1]) {
+          confirmedHost = args[i + 1]!;
+          i += 1;
         } else if (!arg.startsWith('--')) {
           pkgPaths.push(resolveCliPath(arg));
         }
+      }
+      if (sub === 'check' || sub === 'download') {
+        const offer = await backend.checkOtaUpdate();
+        console.log(JSON.stringify(offer, null, 2));
+        if (!offer) {
+          console.error('当前未查到更新（不代表已是最新，结果取决于词典笔所在网络）');
+          return;
+        }
+        if (sub === 'check') {
+          return;
+        }
+        if (!confirmedHost) {
+          throw new Error(
+            `请核对以上信息，确认后执行：ydopen ota download --confirm-host ${offer.host}`,
+          );
+        }
+        const result = await backend.downloadOtaUpdate(
+          { confirmedHost, baseBackupDir: baseDir },
+          (ev) => console.error(`[${ev.phase}] ${ev.receivedBytes}/${ev.totalBytes}`),
+        );
+        console.log(JSON.stringify(result, null, 2));
+        if (!result.report.ok) {
+          process.exitCode = 1;
+        }
+        return;
       }
       if (sub === 'inspect') {
         if (pkgPaths.length === 0) {
@@ -282,7 +311,7 @@ async function main(): Promise<void> {
         console.log(JSON.stringify(result, null, 2));
         return;
       }
-      throw new Error('用法：ydopen ota <inspect | synthesize> [--base <母盘目录>] <pkg1.img> ...');
+      throw new Error('用法：ydopen ota <check | download --confirm-host <域名> | inspect | synthesize> [--base <母盘目录>] [<pkg1.img> ...]');
     }
     default:
       throw new Error(

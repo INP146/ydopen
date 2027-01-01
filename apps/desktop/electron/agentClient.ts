@@ -21,6 +21,7 @@ import type {
   SshServiceSummary,
   UsbControlRequest,
   UsbServiceSummary,
+  OtaPackageOffer,
 } from '../shared/ipc.js';
 import type { AdbClient } from './adbClient.js';
 
@@ -371,13 +372,18 @@ export class UsbAgentClient {
     return allocated;
   }
 
-  private async requestJson<T>(method: 'GET' | 'POST', pathname: string, body?: unknown): Promise<T> {
+  private async requestJson<T>(
+    method: 'GET' | 'POST',
+    pathname: string,
+    body?: unknown,
+    timeoutMs = 8_000,
+  ): Promise<T> {
     const localPort = await this.ensureForwardedPort();
     const res = await fetch(`http://127.0.0.1:${localPort}${pathname}`, {
       method,
       headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
       body: body !== undefined ? JSON.stringify(body) : undefined,
-      signal: AbortSignal.timeout(8_000),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     const text = await res.text();
     let parsed: unknown = null;
@@ -695,6 +701,17 @@ export class UsbAgentClient {
       req.write(payload);
       req.end();
     });
+  }
+
+  /** 由笔端临时拉起原厂 `ota_mgr` 查询更新，笔端自身最长约 45 秒。 */
+  async checkOtaUpdate(): Promise<OtaPackageOffer | null> {
+    const res = await this.requestJson<{ offer: OtaPackageOffer | null }>(
+      'POST',
+      '/ota/check',
+      undefined,
+      60_000,
+    );
+    return res.offer;
   }
 
   readDeviceLog(req: DeviceLogReadRequest): Promise<DeviceLogReadResult> {

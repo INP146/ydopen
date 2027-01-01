@@ -261,9 +261,10 @@ export interface OtaInspectReport {
   checks: OtaAuditCheckSummary[];
 }
 
-/** 设备原厂 `ota_mgr` 当次 `chk_ver` 返回的更新信息；地址只用于当次下载，不落盘、不写日志。 */
+/** 设备原厂 `ota_mgr` 当次 `chk_ver` 返回的更新信息；地址只留在主进程内存，不落盘、不写日志。 */
 export interface OtaPackageOffer {
   targetVersion: string;
+  releaseNotes?: string | null;
   url: string;
   sizeBytes: number;
   md5: string;
@@ -272,8 +273,14 @@ export interface OtaPackageOffer {
 /** 下载前展示给用户确认的摘要。 */
 export interface OtaPackageOfferSummary {
   targetVersion: string;
+  releaseNotes: string | null;
   host: string;
   sizeBytes: number;
+}
+
+export interface OtaDownloadResult {
+  packagePath: string;
+  report: OtaInspectReport;
 }
 
 export interface OtaDownloadProgressEvent {
@@ -1194,6 +1201,15 @@ export interface YdopenDesktopApi {
     packagePaths: string[];
     label?: string;
   }): Promise<{ result: OtaSynthesisResult; snapshot: AppSnapshot }>;
+  /** 由词典笔原厂服务查询更新；`null` 仅表示当前未查到，不代表已是最新。 */
+  checkOtaUpdate(): Promise<OtaPackageOfferSummary | null>;
+  /** 下载最近一次查询到的更新包，`confirmedHost` 为用户确认过的域名。 */
+  downloadOtaUpdate(params: {
+    confirmedHost: string;
+    baseBackupDir?: string;
+  }): Promise<OtaDownloadResult>;
+  cancelOtaDownload(): Promise<void>;
+  onOtaDownloadProgress(listener: (event: OtaDownloadProgressEvent) => void): () => void;
   onOtaSynthesisProgress(listener: (event: OtaSynthesisProgressEvent) => void): () => void;
   onHardPersistenceProgress(listener: (event: HardPersistenceProgressEvent) => void): () => void;
 }

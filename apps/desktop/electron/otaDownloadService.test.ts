@@ -245,6 +245,7 @@ describe('otaDownloadService', () => {
     const offer = offerFor(buildPackage());
     expect(summarizeOtaPackageOffer(offer)).toEqual({
       targetVersion: '4.61.1',
+      releaseNotes: null,
       host: HOST,
       sizeBytes: offer.sizeBytes,
     });
@@ -278,9 +279,23 @@ describe('otaDownloadService', () => {
         }),
     );
     const paths = resolveYdopenPaths({ homeDirOverride: path.join(destDir, 'home') });
-    const { packagePath, report } = await new DesktopBackend(paths).downloadAndInspectOtaPackage({
-      offer: offerFor(pkg),
-      confirmedHost: HOST,
+    const backend = new DesktopBackend(paths);
+    const answers = [null, offerFor(pkg)];
+    Object.assign(backend, {
+      requireAgentSession: async () => ({
+        agentClient: { checkOtaUpdate: async () => answers.shift() },
+      }),
+    });
+    expect(await backend.checkOtaUpdate()).toBeNull();
+    await expect(backend.downloadOtaUpdate({ confirmedHost: HOST })).rejects.toThrow('先从词典笔查询');
+
+    const summary = await backend.checkOtaUpdate();
+    expect(JSON.stringify(summary)).not.toContain('https://');
+    await expect(
+      backend.downloadOtaUpdate({ confirmedHost: 'else.example.test' }),
+    ).rejects.toThrow('域名');
+    const { packagePath, report } = await backend.downloadOtaUpdate({
+      confirmedHost: summary!.host,
     });
     expect(path.dirname(packagePath)).toBe(paths.otaPackagesDir);
     // MD5 正确但缺少系统镜像的包仍必须被安全审计拦下。

@@ -12,6 +12,7 @@ pub const DEFAULT_LISTEN_ADDR: &str = "127.0.0.1:19461";
 pub const DEFAULT_AGENT_PORT: u16 = 19461;
 
 pub const RUNTIME_DIR: &str = "/run/ydopen";
+pub const OTA_CHECK_DIR: &str = "/run/ydopen/ota-check";
 
 pub const USERDISK_ROOT: &str = "/userdisk";
 pub const YDOPEN_DIR: &str = "/userdisk/ydopen";

@@ -17,6 +17,7 @@ import type {
   HardPersistenceProgressEvent,
   HistoryWordEntry,
   MiniappGuardControlAction,
+  OtaDownloadProgressEvent,
   OtaSynthesisProgressEvent,
   PhotoAlbumSourceId,
   ReciterWordItem,
@@ -238,6 +239,19 @@ const api: YdopenDesktopApi = {
     packagePaths: string[];
     label?: string;
   }) => ipcRenderer.invoke('ydopen:synthesizeOtaGoldenStock', params),
+  checkOtaUpdate: () => ipcRenderer.invoke('ydopen:checkOtaUpdate'),
+  downloadOtaUpdate: (params: { confirmedHost: string; baseBackupDir?: string }) =>
+    ipcRenderer.invoke('ydopen:downloadOtaUpdate', params),
+  cancelOtaDownload: () => ipcRenderer.invoke('ydopen:cancelOtaDownload'),
+  onOtaDownloadProgress: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, payload: OtaDownloadProgressEvent) => {
+      listener(payload);
+    };
+    ipcRenderer.on('ydopen:otaDownloadProgress', handler);
+    return () => {
+      ipcRenderer.removeListener('ydopen:otaDownloadProgress', handler);
+    };
+  },
   onOtaSynthesisProgress: (listener) => {
     const handler = (_event: Electron.IpcRendererEvent, payload: OtaSynthesisProgressEvent) => {
       listener(payload);

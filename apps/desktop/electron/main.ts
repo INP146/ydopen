@@ -1137,6 +1137,17 @@ function registerIpcHandlers(): void {
     (_ev, packagePaths: string[], baseBackupDir?: string) =>
       backend.inspectOtaPackages(packagePaths, baseBackupDir),
   );
+  ipcMain.handle('ydopen:checkOtaUpdate', () => backend.checkOtaUpdate());
+  ipcMain.handle(
+    'ydopen:downloadOtaUpdate',
+    (_ev, params: { confirmedHost: string; baseBackupDir?: string }) =>
+      backend.downloadOtaUpdate(params, (event) => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('ydopen:otaDownloadProgress', event);
+        }
+      }),
+  );
+  ipcMain.handle('ydopen:cancelOtaDownload', () => backend.cancelOtaDownload());
   ipcMain.handle(
     'ydopen:synthesizeOtaGoldenStock',
     async (

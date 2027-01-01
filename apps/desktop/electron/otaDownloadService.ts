@@ -70,7 +70,12 @@ export function summarizeOtaPackageOffer(offer: OtaPackageOffer): OtaPackageOffe
   ) {
     throw new Error('更新信息中的包大小无效');
   }
-  return { targetVersion: offer.targetVersion, host: url.host, sizeBytes: offer.sizeBytes };
+  return {
+    targetVersion: offer.targetVersion,
+    releaseNotes: offer.releaseNotes?.trim() || null,
+    host: url.host,
+    sizeBytes: offer.sizeBytes,
+  };
 }
 
 async function computeFileMd5(filePath: string, signal?: AbortSignal): Promise<string> {
