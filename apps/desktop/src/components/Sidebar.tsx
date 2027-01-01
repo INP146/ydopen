@@ -46,12 +46,11 @@ export function Sidebar({ activeModule, snapshot, onSelectModule }: SidebarProps
       title: '设备概览',
       subtitle: '实机状态与快捷控制',
       iconSrc: overviewIconUrl,
-      badgeText: snapshot?.root.overview?.activeSlotHardened
-        ? '已硬化'
-        : snapshot?.root.connected
+      badgeText:
+        snapshot?.root.connected && !snapshot?.root.overview?.activeSlotHardened
           ? '原厂态'
           : undefined,
-      badgeVariant: snapshot?.root.overview?.activeSlotHardened ? 'success' : 'warning',
+      badgeVariant: 'warning',
     },
     {
       key: 'apps',
@@ -78,15 +77,11 @@ export function Sidebar({ activeModule, snapshot, onSelectModule }: SidebarProps
       badgeText: agentOnline
         ? servicesAttention
           ? '留意'
-          : '守护'
+          : undefined
         : snapshot?.root.authenticated
           ? '临时'
           : undefined,
-      badgeVariant: servicesAttention
-        ? 'warning'
-        : agentOnline
-          ? 'success'
-          : 'secondary',
+      badgeVariant: servicesAttention ? 'warning' : 'secondary',
     },
     {
       key: 'access',
@@ -99,8 +94,8 @@ export function Sidebar({ activeModule, snapshot, onSelectModule }: SidebarProps
       title: '系统与备份',
       subtitle: '母盘 · 镜像库 · A/B 槽',
       iconSrc: systemIconUrl,
-      badgeText: goldenCount > 0 ? '母盘' : '待备',
-      badgeVariant: goldenCount > 0 ? 'success' : 'warning',
+      badgeText: goldenCount > 0 ? undefined : '待备',
+      badgeVariant: 'warning',
     },
     {
       key: 'settings',
