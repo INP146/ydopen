@@ -14,9 +14,14 @@ function slotRows(
     ? `优先级 ${entry.priority} · 剩余尝试 ${entry.triesRemaining} 次`
     : '未初始化';
   if (active) {
+    const activeRecipe = !overview.activeSlotHardened
+      ? '—'
+      : overview.release?.recipeId
+        ? `${overview.release.recipeId} r${overview.release.recipeRev ?? 1}`
+        : '早期版本';
     return [
       ['系统', `${overview.activeSlotHardened ? '硬化系统' : '原厂系统'} · OS ${overview.osVersion}`],
-      ['自动更新', overview.otaDisabled ? '已屏蔽' : '未屏蔽'],
+      ['配方', activeRecipe],
       [
         '启动记录',
         overview.abState.crcValid
@@ -78,6 +83,17 @@ export function StatusPanel({
               ? `${overview.activeSlotHardened ? '硬化系统' : '原厂系统'} · 槽位 ${activeSlotLabel}`
               : '未连接'}
           </span>
+          {overview && (
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-border/80 bg-muted/60 px-2.5 py-0.5 text-[11px] font-medium text-foreground/90">
+              <span
+                className={cn(
+                  'size-1.5 rounded-full',
+                  overview.otaDisabled ? 'bg-sky-500' : 'bg-amber-500',
+                )}
+              />
+              {overview.otaDisabled ? 'OTA 已屏蔽' : 'OTA 未屏蔽'}
+            </span>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">{headerActions}</div>
