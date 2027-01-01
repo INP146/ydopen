@@ -6,6 +6,7 @@ import {
   type ServiceState,
   type ServiceSummary,
 } from '../../../shared/ipc.js';
+import { formatUptime } from '../../navigation.js';
 
 export type ServiceTone = 'success' | 'info' | 'warning' | 'danger' | 'secondary';
 
@@ -30,6 +31,29 @@ export function needsAttention(service: ServiceSummary): boolean {
 /** 状态很快会变，值得稍后再读一次。 */
 export function isTransitional(service: ServiceSummary): boolean {
   return service.state === 'starting' || service.state === 'stopping';
+}
+
+/** 能否删除：必须已经停下，也不会马上自动启动。 */
+export function canDelete(service: ServiceSummary): boolean {
+  return service.kind === 'custom' && !service.active && !isRunningState(service.state);
+}
+
+function isRunningState(state: ServiceState): boolean {
+  return state !== 'stopped' && state !== 'failed';
+}
+
+/** 一行运行信息。停止后改为说明上次为什么退出。 */
+export function describeFacts(service: ServiceSummary): string {
+  const exit = service.pid === null && !service.lastError ? service.lastExit : null;
+  return [
+    service.detail,
+    service.pid !== null ? `PID ${service.pid}` : null,
+    service.uptimeSec !== null ? `已运行 ${formatUptime(service.uptimeSec)}` : null,
+    service.restarts > 0 ? `自动重启 ${service.restarts} 次` : null,
+    exit ? `上次运行：${exit.reason}` : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
 }
 
 export function findService(snapshot: AppSnapshot, id: string): ServiceSummary | null {

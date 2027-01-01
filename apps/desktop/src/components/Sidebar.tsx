@@ -40,7 +40,9 @@ export function Sidebar({ activeModule, snapshot, onSelectModule }: SidebarProps
   const goldenCount = snapshot?.backups.filter((b) => b.isGoldenStock).length ?? 0;
   const appCount = snapshot?.installedApps.length ?? 0;
   const agentOnline = Boolean(snapshot?.agent.reachable);
-  const servicesAttention = Boolean(snapshot?.agent.services.some(needsAttention));
+  const servicesAttention = Boolean(
+    snapshot?.agent.customServicesPaused || snapshot?.agent.services.some(needsAttention),
+  );
 
   const workbenchItems: NavItemDescriptor[] = [
     {

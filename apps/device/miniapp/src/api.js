@@ -41,6 +41,7 @@ export async function fetchCoreSnapshot() {
     health,
     sys,
     services: Array.isArray(services && services.services) ? services.services : [],
+    customPaused: (services && services.customPaused) || null,
     access
   };
 }
@@ -51,6 +52,10 @@ export function postServiceAction(id, action) {
     '/services/' + encodeURIComponent(id) + '/action?action=' + encodeURIComponent(action),
     12000
   );
+}
+
+export function postResumeCustomServices() {
+  return agentRequest('POST', '/service-manager/resume', 12000);
 }
 
 export function triggerDeviceReboot() {

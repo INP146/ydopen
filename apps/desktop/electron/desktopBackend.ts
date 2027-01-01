@@ -9,6 +9,9 @@ import {
   SERVICE_SSH,
   SERVICE_USB_ADB,
   type ServiceAction,
+  type ServiceDefinition,
+  type ServiceLogSource,
+  type ServiceSaveRequest,
   type AdbAuthorizedKeysSnapshot,
   type AdbToolStatus,
   type AgentLiveSummary,
@@ -197,9 +200,15 @@ const DISCONNECTED_AGENT: AgentLiveSummary = {
   pid: null,
   uptimeSec: null,
   services: [],
+  customServicesPaused: null,
   access: null,
   appsCount: 0,
 };
+
+/** 自定义服务只存在于 Agent 中，没有直接读写文件的 ADB 备用通道。 */
+function isServiceLog(source: string): source is ServiceLogSource {
+  return source.startsWith('service:');
+}
 
 export class DesktopBackend {
   readonly paths: PathsSummary;
@@ -353,13 +362,14 @@ export class DesktopBackend {
     overview: DeviceSystemOverview | null;
     rootAuthenticated: boolean;
   }> {
-    const [health, agentSys, services, access, appsRes] = await Promise.all([
+    const [health, agentSys, serviceList, access, appsRes] = await Promise.all([
       agentClient.getHealth(),
       agentClient.getSystemStatus(),
-      agentClient.listServices().catch(() => []),
+      agentClient.listServices().catch(() => ({ services: [], customPaused: null })),
       agentClient.getAccess().catch(() => null),
       agentClient.listApps(),
     ]);
+    const { services } = serviceList;
     const installedApps: InstalledMiniappSummary[] = appsRes.apps.map((a) => {
       const supportUninstall = a.supportUninstall ?? a.appId.startsWith('8009');
       return {
@@ -393,6 +403,7 @@ export class DesktopBackend {
       pid: health.pid,
       uptimeSec: health.uptimeSec,
       services,
+      customServicesPaused: serviceList.customPaused ?? null,
       access,
       appsCount: installedApps.length,
     };
@@ -836,7 +847,7 @@ export class DesktopBackend {
       throw new Error('无线配对要求设备端 ydopen-agent 在线；请确认设备已完成硬化并正常运行。');
     });
 
-    const [sys, services] = await Promise.all([
+    const [sys, { services }] = await Promise.all([
       agentClient.getSystemStatus(),
       agentClient.listServices(),
     ]);
@@ -1272,6 +1283,29 @@ export class DesktopBackend {
       }
       return latest;
     }
+    return this.getSnapshot();
+  }
+
+  async getServiceDefinition(id: string): Promise<ServiceDefinition | null> {
+    const { agentClient } = await this.requireAgentSession();
+    return (await agentClient.getService(id)).definition ?? null;
+  }
+
+  async saveService(id: string, request: ServiceSaveRequest): Promise<AppSnapshot> {
+    const { agentClient } = await this.requireAgentSession();
+    await agentClient.saveService(id, request);
+    return this.getSnapshot();
+  }
+
+  async deleteService(id: string): Promise<AppSnapshot> {
+    const { agentClient } = await this.requireAgentSession();
+    await agentClient.deleteService(id);
+    return this.getSnapshot();
+  }
+
+  async resumeCustomServices(): Promise<AppSnapshot> {
+    const { agentClient } = await this.requireAgentSession();
+    await agentClient.resumeCustomServices();
     return this.getSnapshot();
   }
 
@@ -2390,7 +2424,7 @@ export class DesktopBackend {
     try {
       return await session.agentClient.readDeviceLog(req);
     } catch (err) {
-      if (session.transport === 'wireless') throw err;
+      if (session.transport === 'wireless' || isServiceLog(req.source)) throw err;
       const { client, serial } = session;
       return this.withDeviceRootShell(client, serial, async () => {
         const maxBytes = Math.min(Math.max(req.maxBytes ?? 65536, 1024), 262144);
@@ -2490,14 +2524,14 @@ export class DesktopBackend {
   }
 
   async clearDeviceLog(source: ClearableDeviceLogSource): Promise<DeviceLogReadResult> {
-    if (source !== 'agent' && source !== 'sshd') {
-      throw new Error(`安全限制：仅支持清空 agent 或 sshd 日志（拒绝 ${String(source)}）`);
+    if (source !== 'agent' && source !== 'sshd' && !isServiceLog(source)) {
+      throw new Error(`安全限制：不支持清空 ${String(source)} 日志`);
     }
     const session = await this.requireAgentSession();
     try {
       return await session.agentClient.clearDeviceLog(source);
     } catch (err) {
-      if (session.transport === 'wireless') throw err;
+      if (session.transport === 'wireless' || isServiceLog(source)) throw err;
       const { client, serial } = session;
       const fileName = source === 'agent' ? 'ydopen-agent.log' : 'sshd.log';
       await this.withDeviceRootShell(client, serial, async () => {

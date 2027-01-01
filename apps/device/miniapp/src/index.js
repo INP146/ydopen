@@ -5,6 +5,7 @@ import {
   fetchDeviceLogs,
   fetchInstalledApps,
   launchAppById,
+  postResumeCustomServices,
   postServiceAction,
   triggerDeviceReboot,
   uninstallAppById
@@ -63,6 +64,7 @@ const component = {
       health: null,
       sys: null,
       services: [],
+      customPaused: null,
       access: null,
       apps: [],
       appsFilter: 'user',
@@ -134,6 +136,7 @@ const component = {
         this.health = core.health;
         this.sys = core.sys;
         this.services = core.services;
+        this.customPaused = core.customPaused;
         this.access = core.access;
         this.agentOnline = true;
 
@@ -192,6 +195,22 @@ const component = {
           service.name + ' 操作失败：' + (err && err.message ? err.message : String(err)),
           'rose'
         );
+      } finally {
+        this.busy = false;
+      }
+    },
+    async resumeCustomServices() {
+      if (this.busy || !alive) return;
+      this.busy = true;
+      try {
+        const next = await postResumeCustomServices();
+        if (!alive) return;
+        this.services = next.services;
+        this.customPaused = next.customPaused;
+        this.setStatus('已恢复自定义服务', 'emerald');
+      } catch (err) {
+        if (!alive) return;
+        this.setStatus('恢复失败：' + (err && err.message ? err.message : String(err)), 'rose');
       } finally {
         this.busy = false;
       }
@@ -320,7 +339,7 @@ const component = {
       }
       if (tabName === '系统概览') return dot(h, 'emerald', 0, 6);
       if (tabName === '系统服务') {
-        return dot(h, servicesTone(this.services), 0, 6);
+        return dot(h, this.customPaused ? 'amber' : servicesTone(this.services), 0, 6);
       }
       if (tabName === '应用管理') {
         return txt(h, this.apps.length ? String(this.apps.length) : '·', 12, '#38bdf8');

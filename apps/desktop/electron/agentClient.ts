@@ -8,6 +8,7 @@ import type {
   AdbAuthorizedKeysSnapshot,
   AgentRunningFrom,
   ClearableDeviceLogSource,
+  CustomServicesPauseReason,
   DeviceAccessSummary,
   DeviceDirectoryListing,
   DeviceLogReadRequest,
@@ -16,6 +17,8 @@ import type {
   ScreenInputResponse,
   ScreenStreamPacket,
   ServiceAction,
+  ServiceDefinition,
+  ServiceSaveRequest,
   ServiceSummary,
   SshAuthorizedKeyEntry,
   OtaPackageOffer,
@@ -243,6 +246,11 @@ export interface AgentSystemStatus {
   otaDisabled: boolean;
 }
 
+export interface AgentServiceList {
+  services: ServiceSummary[];
+  customPaused: CustomServicesPauseReason | null;
+}
+
 export interface AgentInstalledApp {
   appId: string;
   appName: string;
@@ -321,7 +329,7 @@ export class UsbAgentClient {
   }
 
   private async requestJson<T>(
-    method: 'GET' | 'POST',
+    method: 'GET' | 'POST' | 'PUT' | 'DELETE',
     pathname: string,
     body?: unknown,
     timeoutMs = 8_000,
@@ -358,9 +366,24 @@ export class UsbAgentClient {
     return this.requestJson<AgentSystemStatus>('GET', '/system/status');
   }
 
-  async listServices(): Promise<ServiceSummary[]> {
-    const res = await this.requestJson<{ services: ServiceSummary[] }>('GET', '/services');
-    return res.services;
+  listServices(): Promise<AgentServiceList> {
+    return this.requestJson<AgentServiceList>('GET', '/services');
+  }
+
+  getService(id: string): Promise<ServiceSummary & { definition?: ServiceDefinition }> {
+    return this.requestJson('GET', `/services/${encodeURIComponent(id)}`);
+  }
+
+  saveService(id: string, request: ServiceSaveRequest): Promise<ServiceSummary> {
+    return this.requestJson('PUT', `/services/${encodeURIComponent(id)}`, request);
+  }
+
+  deleteService(id: string): Promise<AgentServiceList> {
+    return this.requestJson('DELETE', `/services/${encodeURIComponent(id)}`);
+  }
+
+  resumeCustomServices(): Promise<AgentServiceList> {
+    return this.requestJson('POST', '/service-manager/resume');
   }
 
   controlService(id: string, action: ServiceAction): Promise<ServiceSummary> {

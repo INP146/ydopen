@@ -1,5 +1,10 @@
+import fs from 'node:fs';
 import path from 'node:path';
-import { SERVICE_ACTIONS } from '../shared/ipc.js';
+import {
+  SERVICE_ACTIONS,
+  type ClearableDeviceLogSource,
+  type DeviceLogSource,
+} from '../shared/ipc.js';
 import { DesktopBackend } from './desktopBackend.js';
 import { resolveYdopenPaths } from './paths.js';
 
@@ -171,6 +176,33 @@ async function main(): Promise<void> {
       console.log(JSON.stringify(service, null, 2));
       return;
     }
+    case 'save-service': {
+      const [id, file] = rest;
+      if (!id || !file) {
+        throw new Error('用法：ydopen save-service <id> <定义.json> [--make-executable]');
+      }
+      const definition = JSON.parse(fs.readFileSync(resolveCliPath(file), 'utf8'));
+      const snapshot = await backend.saveService(id, {
+        definition,
+        createOnly: false,
+        makeExecutable: rest.includes('--make-executable'),
+      });
+      console.log(JSON.stringify(snapshot.agent.services.find((s) => s.id === id), null, 2));
+      return;
+    }
+    case 'delete-service': {
+      if (!rest[0]) {
+        throw new Error('用法：ydopen delete-service <id>');
+      }
+      const snapshot = await backend.deleteService(rest[0]);
+      console.log(JSON.stringify(snapshot.agent.services, null, 2));
+      return;
+    }
+    case 'resume-services': {
+      const snapshot = await backend.resumeCustomServices();
+      console.log(JSON.stringify(snapshot.agent.services, null, 2));
+      return;
+    }
     case 'install-amr': {
       const amrPath = rest[0];
       if (!amrPath) {
@@ -186,13 +218,13 @@ async function main(): Promise<void> {
       return;
     }
     case 'logs': {
-      const sourceArg = (rest[0] ?? 'agent') as 'agent' | 'sshd' | 'miniapp' | 'ota';
+      const sourceArg = (rest[0] ?? 'agent') as DeviceLogSource;
       const log = await backend.readDeviceLog({ source: sourceArg, fileName: rest[1] });
       console.log(JSON.stringify(log, null, 2));
       return;
     }
     case 'clear-logs': {
-      const sourceArg = (rest[0] ?? 'agent') as 'agent' | 'sshd';
+      const sourceArg = (rest[0] ?? 'agent') as ClearableDeviceLogSource;
       const log = await backend.clearDeviceLog(sourceArg);
       console.log(JSON.stringify(log, null, 2));
       return;

@@ -462,6 +462,50 @@ function renderServiceRow(h, vm, service) {
   );
 }
 
+function renderPausedNotice(h, vm) {
+  const canResume = vm.customPaused === 'bootGuard';
+  return h(
+    'div',
+    {
+      key: 'services-paused',
+      style: {
+        width: '744px',
+        height: '46px',
+        marginBottom: '7px',
+        borderRadius: '7px',
+        backgroundColor: '#33250b',
+        borderWidth: '1px',
+        borderColor: '#854d0e',
+        paddingLeft: '12px',
+        paddingRight: '10px',
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        flexShrink: 0
+      }
+    },
+    [
+      txt(
+        h,
+        canResume
+          ? '连续 3 次开机不稳定，自定义服务已暂停。先关掉有问题的自启，再恢复'
+          : '正在运行只读保底版 Agent，自定义服务不会启动',
+        14,
+        '#fde047'
+      ),
+      canResume
+        ? btn(h, '恢复', () => vm.resumeCustomServices(), {
+            variant: 'amber',
+            width: 68,
+            height: 32,
+            fontSize: 13,
+            disabled: vm.busy
+          })
+        : txt(h, '', 12)
+    ]
+  );
+}
+
 export function renderServicesTab(h, vm) {
   const services = Array.isArray(vm.services) ? vm.services : [];
   return h(
@@ -471,6 +515,8 @@ export function renderServicesTab(h, vm) {
       attrs: { 'scroll-direction': 'vertical', 'show-scrollbar': true },
       style: { width: '756px', height: '200px' }
     },
-    services.map((service) => renderServiceRow(h, vm, service))
+    (vm.customPaused ? [renderPausedNotice(h, vm)] : []).concat(
+      services.map((service) => renderServiceRow(h, vm, service))
+    )
   );
 }

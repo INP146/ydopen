@@ -1,6 +1,11 @@
-import { AlertTriangle, Play, RotateCw, Square } from 'lucide-react';
+import { Plus, TriangleAlert } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import type { AppSnapshot, ServiceAction, ServiceSummary } from '../../shared/ipc.js';
+import type {
+  AppSnapshot,
+  ServiceAction,
+  ServiceSaveRequest,
+  ServiceSummary,
+} from '../../shared/ipc.js';
 import { desktopApi } from '../api.js';
 import {
   AlertDialog,
@@ -21,12 +26,11 @@ import {
   CardHeader,
   CardTitle,
 } from '../components/ui/card.js';
-import { Label } from '../components/ui/label.js';
-import { Switch } from '../components/ui/switch.js';
-import { formatUptime } from '../navigation.js';
+import { ServiceEditorDialog, type EditorTarget } from './services/ServiceEditorDialog.js';
+import { ServiceLogDialog } from './services/ServiceLogDialog.js';
+import { ServiceRow } from './services/ServiceRow.js';
 import {
   confirmationFor,
-  describeState,
   isTransitional,
   type ServiceConfirmation,
 } from './services/serviceModel.js';
@@ -50,10 +54,8 @@ const ACTION_LABELS: Record<ServiceAction, string> = {
 const SETTLE_POLL_MS = 1_500;
 const SETTLE_POLL_LIMIT = 5;
 
-interface PendingAction {
-  service: ServiceSummary;
-  action: ServiceAction;
-  confirmation: ServiceConfirmation;
+interface PendingConfirmation extends ServiceConfirmation {
+  onConfirm: () => void;
 }
 
 export function SystemServicesModule({
@@ -63,9 +65,11 @@ export function SystemServicesModule({
   onSnapshotChange,
   onNotice,
 }: SystemServicesModuleProps) {
-  const [pending, setPending] = useState<PendingAction | null>(null);
+  const [pending, setPending] = useState<PendingConfirmation | null>(null);
+  const [editor, setEditor] = useState<EditorTarget | null>(null);
+  const [logService, setLogService] = useState<ServiceSummary | null>(null);
   const settlePolls = useRef(0);
-  const { services, reachable: agentOnline } = snapshot.agent;
+  const { services, reachable: agentOnline, customServicesPaused: paused } = snapshot.agent;
   const settling = services.some(isTransitional);
 
   // 启动和停止是异步的，短暂跟进到状态稳定；超过次数就留给用户手动刷新。
@@ -103,10 +107,60 @@ export function SystemServicesModule({
   function request(service: ServiceSummary, action: ServiceAction) {
     const confirmation = confirmationFor(service, action, snapshot);
     if (confirmation) {
-      setPending({ service, action, confirmation });
+      setPending({ ...confirmation, onConfirm: () => run(service, action) });
     } else {
       run(service, action);
     }
+  }
+
+  function edit(service: ServiceSummary) {
+    void onRunAction(`读取 ${service.name}`, async () => {
+      setEditor({ service, definition: await desktopApi().getServiceDefinition(service.id) });
+    });
+  }
+
+  async function save(id: string, request: ServiceSaveRequest, startNow: boolean) {
+    const { name } = request.definition;
+    let failure: unknown = null;
+    await onRunAction(`保存 ${name}`, async () => {
+      try {
+        onSnapshotChange(await desktopApi().saveService(id, request));
+      } catch (err) {
+        failure = err;
+      }
+    });
+    if (failure) throw failure;
+    setEditor(null);
+    if (!startNow) {
+      onNotice(`已保存 ${name}`);
+      return;
+    }
+    settlePolls.current = 0;
+    await onRunAction(`启动 ${name}`, async () => {
+      onSnapshotChange(await desktopApi().controlService(id, 'start'));
+      onNotice(`已添加并启动 ${name}`);
+    });
+  }
+
+  function remove(service: ServiceSummary) {
+    setPending({
+      title: `删除「${service.name}」？`,
+      body: '会删除它的设置和日志，不会删除程序文件。',
+      confirmLabel: '删除',
+      onConfirm: () =>
+        void onRunAction(`删除 ${service.name}`, async () => {
+          onSnapshotChange(await desktopApi().deleteService(service.id));
+          onNotice(`已删除 ${service.name}`);
+        }),
+    });
+  }
+
+  function resume() {
+    settlePolls.current = 0;
+    void onRunAction('恢复自定义服务', async () => {
+      onSnapshotChange(await desktopApi().resumeCustomServices());
+      onNotice('已恢复自定义服务');
+    });
   }
 
   return (
@@ -119,12 +173,45 @@ export function SystemServicesModule({
             保持运行，意外停止时会自动恢复。开机自启只影响下次开机，不改变当前状态
           </CardDescription>
         </div>
-        <Badge variant={agentOnline ? 'success' : 'secondary'}>
-          {agentOnline ? 'Agent 在线' : 'Agent 离线'}
-        </Badge>
+        <div className="flex items-center gap-3">
+          <Badge variant={agentOnline ? 'success' : 'secondary'}>
+            {agentOnline ? 'Agent 在线' : 'Agent 离线'}
+          </Badge>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={!agentOnline || Boolean(busyLabel)}
+            onClick={() => setEditor({ service: null, definition: null })}
+          >
+            <Plus />
+            添加服务
+          </Button>
+        </div>
       </CardHeader>
 
       <CardContent className="flex flex-col divide-y divide-border/70">
+        {paused && (
+          <div className="mt-3.5 mb-1 flex items-center justify-between gap-4 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2.5 text-xs text-amber-800 dark:text-amber-200">
+            <span className="flex items-start gap-2">
+              <TriangleAlert className="mt-px size-3.5 shrink-0" />
+              {paused === 'bootGuard'
+                ? '词典笔连续 3 次开机都没能稳定运行，已暂停全部自定义服务。先关闭有问题的服务的开机自启，再恢复。'
+                : '词典笔正在运行只读保底版 Agent，不会启动自定义服务。在「系统与备份」的维护区更新 Agent 后恢复正常。'}
+            </span>
+            {paused === 'bootGuard' && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={Boolean(busyLabel)}
+                onClick={resume}
+              >
+                恢复
+              </Button>
+            )}
+          </div>
+        )}
         {services.length === 0 ? (
           <div className="flex h-24 items-center justify-center px-4 text-center text-xs text-muted-foreground">
             {agentOnline
@@ -138,7 +225,11 @@ export function SystemServicesModule({
               service={service}
               agentOnline={agentOnline}
               disabled={Boolean(busyLabel)}
+              startBlocked={service.kind === 'custom' && paused !== null}
               onAction={(action) => request(service, action)}
+              onEdit={() => edit(service)}
+              onShowLog={() => setLogService(service)}
+              onDelete={() => remove(service)}
             />
           ))
         )}
@@ -152,107 +243,30 @@ export function SystemServicesModule({
       <AlertDialog open={pending !== null} onOpenChange={(open) => !open && setPending(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>{pending?.confirmation.title}</AlertDialogTitle>
-            <AlertDialogDescription>{pending?.confirmation.body}</AlertDialogDescription>
+            <AlertDialogTitle>{pending?.title}</AlertDialogTitle>
+            <AlertDialogDescription>{pending?.body}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>取消</AlertDialogCancel>
-            <AlertDialogAction onClick={() => pending && run(pending.service, pending.action)}>
-              {pending?.confirmation.confirmLabel}
+            <AlertDialogAction onClick={() => pending?.onConfirm()}>
+              {pending?.confirmLabel}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </Card>
-  );
-}
 
-interface ServiceRowProps {
-  service: ServiceSummary;
-  agentOnline: boolean;
-  disabled: boolean;
-  onAction: (action: ServiceAction) => void;
-}
-
-function ServiceRow({ service, agentOnline, disabled, onAction }: ServiceRowProps) {
-  const state = describeState(service.state);
-  const switchId = `service-autostart-${service.id}`;
-  const facts = [
-    service.detail,
-    service.pid !== null ? `PID ${service.pid}` : null,
-    service.uptimeSec !== null ? `已运行 ${formatUptime(service.uptimeSec)}` : null,
-  ].filter(Boolean);
-
-  return (
-    <div className="flex flex-col gap-2 py-3.5">
-      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2.5">
-        <div className="flex min-w-0 flex-col gap-0.5">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[13px] font-semibold text-foreground">{service.name}</span>
-            <Badge variant={state.tone}>{state.label}</Badge>
-          </div>
-          <span className="text-xs text-muted-foreground">{service.description}</span>
-          {facts.length > 0 && (
-            <span className="font-mono text-[11px] text-muted-foreground">
-              {facts.join(' · ')}
-            </span>
-          )}
-        </div>
-
-        <div className="flex items-center gap-4">
-          {agentOnline && (
-            <div className="flex items-center gap-2">
-              <Label htmlFor={switchId} className="cursor-pointer text-xs text-muted-foreground">
-                开机自启
-              </Label>
-              <Switch
-                id={switchId}
-                checked={service.enabled}
-                disabled={disabled}
-                onCheckedChange={(next) => onAction(next ? 'enable' : 'disable')}
-              />
-            </div>
-          )}
-          <div className="flex items-center gap-1.5">
-            {service.active ? (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={disabled}
-                onClick={() => onAction('stop')}
-              >
-                <Square />
-                停止
-              </Button>
-            ) : (
-              <Button type="button" size="sm" disabled={disabled} onClick={() => onAction('start')}>
-                <Play />
-                启动
-              </Button>
-            )}
-            {agentOnline && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                disabled={disabled || !service.active}
-                onClick={() => onAction('restart')}
-              >
-                <RotateCw />
-                重启
-              </Button>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {service.lastError && (
-        <div className="flex items-start gap-2 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-700 dark:text-red-300">
-          <AlertTriangle className="mt-px size-3.5 shrink-0 text-red-600 dark:text-red-400" />
-          <span>{service.lastError}</span>
-        </div>
+      {editor && (
+        <ServiceEditorDialog
+          target={editor}
+          takenIds={services.map((service) => service.id)}
+          busy={Boolean(busyLabel)}
+          onClose={() => setEditor(null)}
+          onSave={save}
+        />
       )}
-    </div>
+      {logService && (
+        <ServiceLogDialog service={logService} onClose={() => setLogService(null)} />
+      )}
+    </Card>
   );
 }

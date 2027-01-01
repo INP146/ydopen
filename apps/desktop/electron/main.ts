@@ -35,6 +35,7 @@ import type {
   ScreenInputRequest,
   SimulatorWindowBounds,
   ServiceAction,
+  ServiceSaveRequest,
   WordbookDatasetTab,
   WordbookEntry,
   WordbookExportFormat,
@@ -566,6 +567,14 @@ function registerIpcHandlers(): void {
   ipcMain.handle('ydopen:controlService', (_ev, id: string, action: ServiceAction) =>
     backend.controlService(id, action),
   );
+  ipcMain.handle('ydopen:getServiceDefinition', (_ev, id: string) =>
+    backend.getServiceDefinition(id),
+  );
+  ipcMain.handle('ydopen:saveService', (_ev, id: string, request: ServiceSaveRequest) =>
+    backend.saveService(id, request),
+  );
+  ipcMain.handle('ydopen:deleteService', (_ev, id: string) => backend.deleteService(id));
+  ipcMain.handle('ydopen:resumeCustomServices', () => backend.resumeCustomServices());
   ipcMain.handle('ydopen:listLocalSshPublicKeys', () => backend.listLocalSshPublicKeys());
   ipcMain.handle('ydopen:listDeviceSshKeys', () => backend.listDeviceSshKeys());
   ipcMain.handle('ydopen:addDeviceSshKey', (_ev, publicKey: string) =>

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AppSnapshot, ServiceSummary } from '../../../shared/ipc.js';
-import { confirmationFor, findService } from './serviceModel.js';
+import { canDelete, confirmationFor, describeFacts, findService } from './serviceModel.js';
 
 function service(id: string, enabled = true): ServiceSummary {
   return {
@@ -15,6 +15,9 @@ function service(id: string, enabled = true): ServiceSummary {
     uptimeSec: null,
     detail: null,
     lastError: null,
+    restarts: 0,
+    lastExit: null,
+    needsRestart: false,
   };
 }
 
@@ -48,6 +51,26 @@ describe('confirmationFor', () => {
     expect(
       confirmationFor(guard, 'disable', snapshot('usb', [guard, service('ssh', false)])),
     ).toBeNull();
+  });
+});
+
+describe('custom services', () => {
+  const custom = { ...service('demo'), kind: 'custom' as const };
+
+  it('can only be deleted once fully stopped', () => {
+    const stopped = { ...custom, active: false };
+    expect(canDelete({ ...stopped, state: 'stopped' })).toBe(true);
+    expect(canDelete({ ...stopped, state: 'failed' })).toBe(true);
+    expect(canDelete({ ...stopped, state: 'stopping' })).toBe(false);
+    expect(canDelete({ ...custom, state: 'backoff' })).toBe(false);
+    expect(canDelete({ ...service('ssh'), active: false, state: 'stopped' })).toBe(false);
+  });
+
+  it('shows the last exit only when nothing else explains it', () => {
+    const exited = { ...custom, restarts: 2, lastExit: { reason: '退出码 1', at: 1 } };
+    expect(describeFacts(exited)).toBe('自动重启 2 次 · 上次运行：退出码 1');
+    expect(describeFacts({ ...exited, lastError: '退出码 1' })).toBe('自动重启 2 次');
+    expect(describeFacts({ ...exited, pid: 42 })).toBe('PID 42 · 自动重启 2 次');
   });
 });
 

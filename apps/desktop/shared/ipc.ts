@@ -465,7 +465,7 @@ export const SERVICE_APP_GUARD = 'app-guard';
 /** 词典笔上的一个服务，语义见 `docs/system-services.md` 第 3 节。 */
 export interface ServiceSummary {
   id: string;
-  kind: 'builtin';
+  kind: 'builtin' | 'custom';
   name: string;
   description: string;
   /** 开机自启，与当前是否运行无关。 */
@@ -477,7 +477,38 @@ export interface ServiceSummary {
   uptimeSec: number | null;
   detail: string | null;
   lastError: string | null;
+  /** 以下三项只对自定义服务有意义。 */
+  restarts: number;
+  lastExit: { reason: string; at: number } | null;
+  /** 运行中的进程仍在用修改前的定义。 */
+  needsRestart: boolean;
 }
+
+export const SERVICE_RESTART_POLICIES = ['never', 'on-failure', 'always'] as const;
+export type ServiceRestartPolicy = (typeof SERVICE_RESTART_POLICIES)[number];
+
+/** 自定义服务的定义，字段含义与校验规则见 `docs/system-services.md` 第 3.2 节。 */
+export interface ServiceDefinition {
+  schema: 1;
+  name: string;
+  description: string;
+  /** 直接执行的程序与参数，不经过 shell。 */
+  exec: string[];
+  workingDirectory: string | null;
+  environment: Record<string, string>;
+  restart: ServiceRestartPolicy;
+  stopTimeoutSec: number;
+}
+
+export interface ServiceSaveRequest {
+  definition: ServiceDefinition;
+  /** 已有同名服务时报错，而不是替换它。 */
+  createOnly: boolean;
+  makeExecutable: boolean;
+}
+
+/** `bootGuard`：连续多次开机未能稳定；`fallbackAgent`：运行的是只读保底版 Agent。 */
+export type CustomServicesPauseReason = 'bootGuard' | 'fallbackAgent';
 
 /** 谁能连上这支笔，与服务是否在运行无关。 */
 export interface DeviceAccessSummary {
@@ -525,6 +556,8 @@ export interface AgentLiveSummary {
   uptimeSec: number | null;
   /** Agent 离线时为空；原厂 ADB root 模式下只含防清退一项。 */
   services: ServiceSummary[];
+  /** 自定义服务为什么没有启动；正常时为 null。 */
+  customServicesPaused: CustomServicesPauseReason | null;
   access: DeviceAccessSummary | null;
   appsCount: number;
 }
@@ -609,8 +642,9 @@ export interface ScreenInputResponse {
   screenAwake: boolean;
 }
 
-export type DeviceLogSource = 'agent' | 'sshd' | 'miniapp' | 'ota';
-export type ClearableDeviceLogSource = 'agent' | 'sshd';
+export type ServiceLogSource = `service:${string}`;
+export type DeviceLogSource = 'agent' | 'sshd' | 'miniapp' | 'ota' | ServiceLogSource;
+export type ClearableDeviceLogSource = 'agent' | 'sshd' | ServiceLogSource;
 
 export interface DeviceLogReadRequest {
   source: DeviceLogSource;
@@ -1059,6 +1093,12 @@ export interface YdopenDesktopApi {
   hotUpdateAgent(customBinaryPath?: string): Promise<AppSnapshot>;
   pickAndHotUpdateAgent(): Promise<{ updated: boolean; snapshot: AppSnapshot }>;
   controlService(id: string, action: ServiceAction): Promise<AppSnapshot>;
+  /** 定义文件损坏时为 null。 */
+  getServiceDefinition(id: string): Promise<ServiceDefinition | null>;
+  saveService(id: string, request: ServiceSaveRequest): Promise<AppSnapshot>;
+  deleteService(id: string): Promise<AppSnapshot>;
+  /** 解除开机保护，并启动设为开机自启的自定义服务。 */
+  resumeCustomServices(): Promise<AppSnapshot>;
   listLocalSshPublicKeys(): Promise<LocalSshPublicKey[]>;
   listDeviceSshKeys(): Promise<SshAuthorizedKeyEntry[]>;
   addDeviceSshKey(publicKey: string): Promise<SshAuthorizedKeyEntry[]>;

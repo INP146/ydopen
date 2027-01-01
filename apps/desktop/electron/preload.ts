@@ -73,6 +73,10 @@ const api: YdopenDesktopApi = {
     ipcRenderer.invoke('ydopen:hotUpdateAgent', customBinaryPath),
   pickAndHotUpdateAgent: () => ipcRenderer.invoke('ydopen:pickAndHotUpdateAgent'),
   controlService: (id, action) => ipcRenderer.invoke('ydopen:controlService', id, action),
+  getServiceDefinition: (id) => ipcRenderer.invoke('ydopen:getServiceDefinition', id),
+  saveService: (id, request) => ipcRenderer.invoke('ydopen:saveService', id, request),
+  deleteService: (id) => ipcRenderer.invoke('ydopen:deleteService', id),
+  resumeCustomServices: () => ipcRenderer.invoke('ydopen:resumeCustomServices'),
   listLocalSshPublicKeys: () => ipcRenderer.invoke('ydopen:listLocalSshPublicKeys'),
   listDeviceSshKeys: () => ipcRenderer.invoke('ydopen:listDeviceSshKeys'),
   addDeviceSshKey: (publicKey: string) =>

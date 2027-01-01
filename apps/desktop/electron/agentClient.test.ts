@@ -2,7 +2,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { describe, expect, it } from 'vitest';
 import { expandMotionPreview } from '../shared/screenPreview.js';
-import type { ScreenStreamPacket } from '../shared/ipc.js';
+import type { ScreenStreamPacket, ServiceSaveRequest } from '../shared/ipc.js';
 import type { AdbClient } from './adbClient.js';
 import {
   UsbAgentClient,
@@ -27,6 +27,20 @@ describe('parseAdbForwardList', () => {
 describe('UsbAgentClient services', () => {
   it('uses the generic service and authorization routes and surfaces agent errors', async () => {
     const calls: string[] = [];
+    const request: ServiceSaveRequest = {
+      definition: {
+        schema: 1,
+        name: '示例',
+        description: '',
+        exec: ['/userdisk/apps/demo'],
+        workingDirectory: null,
+        environment: {},
+        restart: 'on-failure',
+        stopTimeoutSec: 10,
+      },
+      createOnly: true,
+      makeExecutable: true,
+    };
     const server = http.createServer((req, res) => {
       const chunks: Buffer[] = [];
       req.on('data', (c: Buffer) => chunks.push(c));
@@ -37,14 +51,18 @@ describe('UsbAgentClient services', () => {
         calls.push(`${req.method} ${req.url} ${body}`.trim());
         const missing = req.url?.startsWith('/services/nope');
         res.writeHead(missing ? 404 : 200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify(missing ? { error: '没有名为 nope 的服务' } : { services: [] }));
+        res.end(JSON.stringify(missing ? { error: '没有名为 nope 的服务' } : { services: [], customPaused: null }));
       });
     });
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     try {
       const client = UsbAgentClient.forLocalPort((server.address() as AddressInfo).port);
-      expect(await client.listServices()).toEqual([]);
+      expect(await client.listServices()).toEqual({ services: [], customPaused: null });
       await client.controlService('usb-adb', 'restart');
+      await client.saveService('demo', request);
+      await client.getService('demo');
+      await client.deleteService('demo');
+      await client.resumeCustomServices();
       await client.getAccess();
       await client.listSshKeys();
       await client.listAdbKeys();
@@ -52,6 +70,10 @@ describe('UsbAgentClient services', () => {
       expect(calls).toEqual([
         'GET /services',
         'POST /services/usb-adb/action {"action":"restart"}',
+        `PUT /services/demo ${JSON.stringify(request)}`,
+        'GET /services/demo',
+        'DELETE /services/demo',
+        'POST /service-manager/resume',
         'GET /auth',
         'GET /auth/ssh/keys',
         'GET /auth/adb/keys',

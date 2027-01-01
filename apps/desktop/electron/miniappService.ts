@@ -255,6 +255,9 @@ export async function probeAppGuardViaAdb(
     uptimeSec: null,
     detail: null,
     lastError: null,
+    restarts: 0,
+    lastExit: null,
+    needsRestart: false,
   };
 }
 
