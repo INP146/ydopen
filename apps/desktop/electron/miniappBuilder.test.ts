@@ -106,10 +106,11 @@ describe('miniappBuilder (QuickJS 2020-07-05 bytecode .amr packager)', () => {
       calcDiskStats,
       calcMemoryStats,
       classifyInstalledApp,
-      deriveServiceSummary,
+      describeServiceState,
       formatUptime,
       isSlotConfirmed,
       parseLogTailLines,
+      servicesTone,
       sortAndFilterApps,
       truncateVisual,
     } = fmt;
@@ -173,16 +174,12 @@ describe('miniappBuilder (QuickJS 2020-07-05 bytecode .amr packager)', () => {
       '8001725935438060',
     ]);
 
-    const svc = deriveServiceSummary(
-      { enabled: true, active: true, running: true, pid: 412, port: 22 },
-      { adbEnabled: true, adbActive: true, adbRunning: false, usbAttached: false, adbKeysCount: 2 },
-      { enabled: true, active: true, flagPresent: true },
-    );
-    expect(svc.ssh.shortLabel).toBe('运行中');
-    expect(svc.adb.shortLabel).toBe('待插线');
-    expect(svc.adb.adbKeysCount).toBe(2);
-    expect(svc.guard.shortLabel).toBe('保护中');
-    expect(svc.guard.flagPresent).toBe(true);
+    expect(describeServiceState('running')).toEqual({ label: '运行中', tone: 'emerald' });
+    expect(describeServiceState('unknown-state').tone).toBe('slate');
+    expect(servicesTone([])).toBe('slate');
+    expect(servicesTone([{ state: 'stopped' }, { state: 'running' }])).toBe('emerald');
+    expect(servicesTone([{ state: 'running' }, { state: 'backoff' }])).toBe('amber');
+    expect(servicesTone([{ state: 'backoff' }, { state: 'failed' }])).toBe('rose');
 
     const parsedLogs = parseLogTailLines(
       '2026-12-30 10:00:00 INFO [worker] ready\n2026-12-30 10:00:01 WARN [ssh] retry\n2026-12-30 10:00:02 ERROR [usb] failed\n',

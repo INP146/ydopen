@@ -91,7 +91,7 @@ flowchart LR
 ### 5.1 设备端改动（极小）
 1. `apps/device/agent/src/ssh.rs`：
    - 默认与保底 `sshd_config` 显式加入 `AllowTcpForwarding local`；
-   - `/services/ssh` 补充返回主机公钥原文 `hostKeyPublic`（与已有 `hostKeyFingerprint` 并列），供桌面端在 USB 配对时固定主机身份；提供无 fork 轻量的 `read_beacon_ssh_info()` 给 UDP 信标使用。
+   - `GET /auth` 返回主机公钥原文 `hostKeyPublic`（与已有 `hostKeyFingerprint` 并列），供桌面端在 USB 配对时固定主机身份；提供无 fork 轻量的 `read_beacon_ssh_info()` 给 UDP 信标使用。
 2. `apps/device/agent/src/ssh_keys.rs`：
    - 支持写入带 OpenSSH 最小权限选项前缀（`restrict,port-forwarding,permitopen="127.0.0.1:19461",command="/bin/false"`）的公钥行，并在解析、去重、列表展示与删除时正确识别（区分「Ydopen 托管无线隧道密钥」与「用户终端密钥」）。
 3. `apps/device/agent/src/beacon.rs`：

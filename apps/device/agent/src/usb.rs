@@ -1,12 +1,11 @@
 use crate::logging;
 use crate::paths::{
     ADB_AUTHORIZED_KEYS_FILE, ADB_CONFIG_DIR, ROOTFS_FALLBACK_ADBD_BIN,
-    ROOTFS_FALLBACK_ADB_KEYS_FILE, USB_CONFIG_DIR, USERDISK_ADBD_BIN,
+    ROOTFS_FALLBACK_ADB_KEYS_FILE, USERDISK_ADBD_BIN,
 };
 use crate::proc::{CommandDaemonExt, CommandTimeoutExt, ACTION_TIMEOUT, QUERY_TIMEOUT};
-use crate::services::{self, ServiceUnitId, ServiceUnitOp};
+use crate::services::{self, Observation, Service, ServiceState};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
 use std::fs;
 use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -30,28 +29,6 @@ static LAST_GADGET_REBIND_AT: Mutex<Option<Instant>> = Mutex::new(None);
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct UsbServiceStatus {
-    /// Authoritative persistent system-service config (`enabled` on cold boot + supervised).
-    pub adb_enabled: bool,
-    /// Authoritative live service switch (`service start/stop` desired state).
-    pub adb_active: bool,
-    /// Legacy alias of `adb_enabled`.
-    pub adb_autostart: bool,
-    /// Observed `ydopen-adbd` process state.
-    pub adb_running: bool,
-    /// Observed `/tmp/.usb_config` state.
-    pub adb_enabled_in_config: bool,
-    /// Observed physical USB VBUS / UDC attachment state.
-    pub usb_attached: bool,
-    /// True when observed USB ADB state has not yet converged to `adb_active`.
-    pub adb_reconciling: bool,
-    /// Number of currently authorized RSA-2048 ADB public keys (writable + read-only fallback).
-    pub adb_keys_count: usize,
-    pub last_error: Option<String>,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
 pub struct AdbAuthorizedKeyEntry {
     pub key: String,
     pub comment: String,
@@ -71,33 +48,6 @@ pub struct AdbAuthorizedKeysResponse {
 pub struct AdbKeysActionRequest {
     pub action: String,
     pub key: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct UsbActionRequest {
-    pub action: String,
-    pub enabled: Option<bool>,
-}
-
-impl UsbActionRequest {
-    pub fn from_query(q: &HashMap<String, String>) -> Result<Self, String> {
-        let action = q
-            .get("action")
-            .cloned()
-            .ok_or_else(|| String::from("缺少 action 参数"))?;
-        let enabled = q
-            .get("enabled")
-            .map(|v| matches!(v.as_str(), "1" | "true" | "yes"));
-        Ok(Self { action, enabled })
-    }
-}
-
-fn ensure_usb_dir() -> Result<(), String> {
-    let dir = Path::new(USB_CONFIG_DIR);
-    fs::create_dir_all(dir).map_err(|e| format!("创建 USB 配置目录失败：{e}"))?;
-    let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
-    Ok(())
 }
 
 fn is_executable_file(path: &Path) -> bool {
@@ -444,12 +394,6 @@ fn parse_tmp_usb_config_flags(raw: &str) -> (bool, bool) {
     (mtp, adb)
 }
 
-fn is_adb_in_tmp_usb_config() -> bool {
-    fs::read_to_string(TMP_USB_CONFIG)
-        .map(|s| parse_tmp_usb_config_flags(&s).1)
-        .unwrap_or(false)
-}
-
 fn ensure_tmp_usb_config(enable_adb: bool) -> Result<(), String> {
     let expected = if enable_adb {
         "usb_mtp_en\nusb_adb_en\n"
@@ -720,15 +664,24 @@ fn reconfigure_usb_gadget(enable_adb: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// Reconciles `/tmp/.usb_config` + ConfigFS USB gadget toward the authoritative `usb_adb` config.
+/// Rebinds the gadget and records the outcome. Caller must hold `services::lock_reconcile()`.
+fn rebind_usb_gadget(enable_adb: bool) {
+    let error = reconfigure_usb_gadget(enable_adb).err();
+    if services::set_last_error(services::USB_ADB, error.clone()) {
+        match error {
+            Some(err) => logging::error("usb", &format!("对账重配 USB Gadget 失败：{err}")),
+            None => logging::info("usb", "USB Gadget 对账已恢复正常"),
+        }
+    }
+}
+
+/// Reconciles `/tmp/.usb_config` + ConfigFS USB gadget toward the desired USB ADB state.
 /// Caller must hold `services::lock_reconcile()`.
-pub fn reconcile_usb_units(force_immediate: bool) {
-    let _ = ensure_usb_dir();
+fn reconcile_usb_gadget(force_immediate: bool) {
+    let active = services::is_active(services::USB_ADB);
+    let _ = ensure_tmp_usb_config(active);
 
-    let adb_unit = services::get_unit_snapshot(ServiceUnitId::UsbAdb);
-    let _ = ensure_tmp_usb_config(adb_unit.active);
-
-    if is_usb_gadget_converged(adb_unit.active) {
+    if is_usb_gadget_converged(active) {
         if has_device_usb_stack()
             && is_usb_cable_attached()
             && is_udc_bound()
@@ -737,7 +690,7 @@ pub fn reconcile_usb_units(force_immediate: bool) {
         {
             let _ = start_background_daemon(STOCK_MTP_SERVER_PATH, Some("/tmp/mtp.log"));
         }
-        let _ = services::set_last_usb_error(None);
+        let _ = services::set_last_error(services::USB_ADB, None);
         return;
     }
 
@@ -754,97 +707,97 @@ pub fn reconcile_usb_units(force_immediate: bool) {
         }
     }
 
-    match reconfigure_usb_gadget(adb_unit.active) {
-        Ok(()) => {
-            if services::set_last_usb_error(None) {
-                logging::info("usb", "USB Gadget 对账已恢复正常");
-            }
-        }
-        Err(err) => {
-            if services::set_last_usb_error(Some(err.clone())) {
-                logging::error("usb", &format!("对账重配 USB Gadget 失败：{err}"));
-            }
-        }
-    }
+    rebind_usb_gadget(active);
 }
 
-fn schedule_async_usb_reconcile() {
-    thread::spawn(|| {
-        // Flush HTTP response over `adb forward` before UDC unbinds/rebinds.
+/// Rebinding drops the `adb forward` connection that carries the HTTP response, so it runs
+/// shortly after the response was sent.
+fn schedule_usb_reconcile(always_rebind: bool) {
+    thread::spawn(move || {
         thread::sleep(Duration::from_millis(250));
         let _guard = services::lock_reconcile();
-        reconcile_usb_units(true);
+        if always_rebind && services::is_active(services::USB_ADB) {
+            rebind_usb_gadget(true);
+        } else {
+            reconcile_usb_gadget(true);
+        }
     });
 }
 
-pub fn get_usb_status() -> UsbServiceStatus {
-    let _ = ensure_usb_dir();
-    let adb_unit = services::get_unit_snapshot(ServiceUnitId::UsbAdb);
+pub struct UsbAdbService;
 
-    let adb_running = is_adbd_running();
-    let adb_enabled_in_config = is_adb_in_tmp_usb_config();
-    let usb_attached = is_usb_cable_attached();
-    let adb_reconciling = has_device_usb_stack() && !is_usb_gadget_converged(adb_unit.active);
-    let adb_keys_count = list_adb_keys().keys.len();
-
-    UsbServiceStatus {
-        adb_enabled: adb_unit.enabled,
-        adb_active: adb_unit.active,
-        adb_autostart: adb_unit.enabled,
-        adb_running,
-        adb_enabled_in_config,
-        usb_attached,
-        adb_reconciling,
-        adb_keys_count,
-        last_error: services::get_last_usb_error(),
+impl UsbAdbService {
+    fn request(&self, active: bool) -> Result<(), String> {
+        ensure_tmp_usb_config(active)?;
+        if !is_usb_gadget_converged(active) {
+            schedule_usb_reconcile(false);
+        }
+        Ok(())
     }
 }
 
-pub fn handle_usb_action(req: UsbActionRequest) -> Result<UsbServiceStatus, String> {
-    let _ = ensure_usb_dir();
-    match req.action.as_str() {
-        "adb_start" | "adb_enable" => {
-            let next = services::mutate_unit(ServiceUnitId::UsbAdb, ServiceUnitOp::Start)?;
-            ensure_tmp_usb_config(next.active)?;
-            if !is_usb_gadget_converged(next.active) {
-                schedule_async_usb_reconcile();
-            }
-        }
-        "adb_stop" | "adb_disable" => {
-            let next = services::mutate_unit(ServiceUnitId::UsbAdb, ServiceUnitOp::Stop)?;
-            ensure_tmp_usb_config(next.active)?;
-            if !is_usb_gadget_converged(next.active) {
-                schedule_async_usb_reconcile();
-            }
-        }
-        "adb_service_enable" => {
-            let next = services::mutate_unit(ServiceUnitId::UsbAdb, ServiceUnitOp::EnableService)?;
-            ensure_tmp_usb_config(next.active)?;
-            if !is_usb_gadget_converged(next.active) {
-                schedule_async_usb_reconcile();
-            }
-        }
-        "adb_service_disable" => {
-            let next =
-                services::mutate_unit(ServiceUnitId::UsbAdb, ServiceUnitOp::DisableService)?;
-            ensure_tmp_usb_config(next.active)?;
-        }
-        "adb_autostart" => {
-            let op = if req.enabled.unwrap_or(true) {
-                ServiceUnitOp::EnableService
-            } else {
-                ServiceUnitOp::DisableService
-            };
-            let next = services::mutate_unit(ServiceUnitId::UsbAdb, op)?;
-            ensure_tmp_usb_config(next.active)?;
-            if !is_usb_gadget_converged(next.active) {
-                schedule_async_usb_reconcile();
-            }
-        }
-        other => return Err(format!("不支持的 USB 操作：{other}")),
+impl Service for UsbAdbService {
+    fn id(&self) -> &'static str {
+        services::USB_ADB
     }
 
-    Ok(get_usb_status())
+    fn name(&self) -> &'static str {
+        "USB ADB"
+    }
+
+    fn description(&self) -> &'static str {
+        "通过数据线使用 adb，停止后只保留 MTP 文件传输"
+    }
+
+    fn start(&self) -> Result<(), String> {
+        self.request(true)
+    }
+
+    fn stop(&self) -> Result<(), String> {
+        self.request(false)
+    }
+
+    fn restart(&self) -> Result<(), String> {
+        ensure_tmp_usb_config(true)?;
+        schedule_usb_reconcile(true);
+        Ok(())
+    }
+
+    fn reconcile(&self, first_boot: bool) {
+        reconcile_usb_gadget(first_boot);
+    }
+
+    fn observe(&self, active: bool, has_error: bool) -> Observation {
+        let pid = find_ydopen_adbd_pids().first().copied();
+        if !has_device_usb_stack() {
+            return Observation {
+                state: if active {
+                    ServiceState::Failed
+                } else {
+                    ServiceState::Stopped
+                },
+                pid,
+                detail: Some(String::from("找不到 ydopen-adbd 或 USB Gadget")),
+            };
+        }
+        let attached = is_usb_cable_attached();
+        let state = if active && !attached {
+            ServiceState::Waiting
+        } else if active {
+            ServiceState::converging(true, is_usb_gadget_converged(true), has_error)
+        } else {
+            ServiceState::converging(false, pid.is_some(), has_error)
+        };
+        Observation {
+            state,
+            pid,
+            detail: Some(String::from(if attached {
+                "已接入电脑"
+            } else {
+                "未插数据线"
+            })),
+        }
+    }
 }
 
 #[cfg(test)]

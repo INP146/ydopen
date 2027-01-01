@@ -37,12 +37,12 @@
   - `src/system.rs`：`/health`（含 `protocolEpoch` / `runningFrom` / 配方版本）、系统与 A/B 状态（含对侧备用槽 EROFS superblock 指纹缓存与只读挂载探测）、槽位固化/回退与延迟重启。`src/ssh.rs`：OpenSSH 主机密钥与配置生成（含 `AllowTcpForwarding local` 与主机公钥原文上报）、`/proc` 监听主进程与会话子进程识别、内置内存保底 `sshd_config` 回退与启停对账。`src/ssh_keys.rs`：`/userdisk/ydopen/config/ssh/authorized_keys` 免密公钥与受限无线隧道公钥（`restrict,port-forwarding,permitopen="127.0.0.1:19461",command="/bin/false"`）去重添加与删除。`src/beacon.rs`：OpenSSH 在线时每约 14 秒发送局域网 UDP `19462` 发现信标（仅含公开 SSH 端口与主机公钥，兼顾 DHCP 发现与 Wi-Fi/ARP 唤醒保活）。
   - `src/miniapp.rs`：`miniapp_cli` 输出校验、`.amr` 安装、亮屏启动、卸载、已装应用枚举及自制应用防清退标记（`/userdata/.disable_app_whitelist_clean`）对账。`src/debug.rs`：亮屏 `936×280` 截图、设备日志尾部按行读取以及受管日志（`ydopen-agent.log` / `sshd.log`）原地截断自动轮转与清空。`src/screen.rs`：`/dev/fb0` 双缓冲直读、按行反向写入 `270°` 旋正、2D 脏矩形差分与 `YDS2` LZ4 长连接主动推流，以及 16 字节 ARM32 `evdev` 多点触控/实体按键注入（含超时自动抬笔保护）。`src/files.rs`：`/userdisk`（及高级模式全盘只读/数据分区可写）目录浏览、流式上传下载与重命名/删除（禁止触碰 `/dev` 与特殊设备节点）。
   - `src/ota.rs`：在线取包的笔端查版本（临时拉起原厂 `ota_mgr`，只发 `init` / `chk_ver`，占住安装器路径并还原现场；严禁发送会自动刷写闲置槽的 `start_dl`，见 `docs/ota-upgrade.md` 第 1.2 节）。
-  - `src/services.rs`：OpenSSH、USB ADB（`ydopen-adbd`）与自制应用防清退三项系统服务的持久化与运行期期望状态存储（文件格式与容错边界见 `docs/data-versioning.md`）。
+  - `src/services/`：服务管理器。`mod.rs` 定义内置服务共用的 `Service` 接口（启停、对账、查询）、服务列表与操作分发，三项内置服务的实现分别在 `ssh.rs`、`usb.rs`、`miniapp.rs`；`store.rs` 存取开机自启与运行期期望状态（格式与语义见 `docs/system-services.md` 第 3 节）。
   - `src/supervisor.rs`：极简单线程父进程守护（`fork` 不 `exec`，保持 `/proc/<pid>/exe` 与进程名不变；worker 崩溃按 `1s..60s` 指数退避重启，`SIGTERM` 双进程同步退出，父进程被 `SIGKILL` 时子进程经 `PR_SET_PDEATHSIG` 跟着退出防占端口）。
   - `src/proc.rs`：外部命令限时执行扩展 `CommandTimeoutExt` 与守护子进程句柄隔离 `CommandDaemonExt`（强制子进程 `exec` 前对 `fd >= 3` 设置 `FD_CLOEXEC`，防 `sshd` 等继承 `19461` 监听套接字；防 `miniapp_cli`、`update_engine` 等挂起卡死串行化的管理路由锁，子进程退出后最多等 `500ms` 排空管道）。
   - `src/usb.rs`：设备端原生 Linux ConfigFS USB Gadget 幂等重配（`mtp` / `mtp_adb`）、自研 `ydopen-adbd` 守护拉起与 RSA-2048 授权公钥对账。
-  - `tests/supervisor.rs`：真实二进制崩溃恢复与信号退出集成测试（`#![cfg(target_os = "linux")]`，只在 Linux 构建容器内运行）。
-- `apps/device/miniapp/`：词典笔端配套 Falcon 应用源码（`src/app.js`、`src/index.js`、`src/api.js`、`src/format.js`、`src/ui.js`、`src/views-system.js`、`src/views-tools.js`，运行于 `936×280` QuickJS `2020-07-05` 宿主，经内置 `http` 模块调 `127.0.0.1:19461`，提供系统概览/电源、系统服务（OpenSSH / USB ADB / 防清退）、应用管理与设备日志四页控制台）。
+  - `tests/`：真实二进制集成测试，`supervisor.rs` 覆盖崩溃恢复与信号退出，`services.rs` 覆盖服务接口与期望状态持久化，`common/` 为共用启动辅助（`#![cfg(target_os = "linux")]`，只在 Linux 构建容器内运行）。
+- `apps/device/miniapp/`：词典笔端配套 Falcon 应用源码（`src/app.js`、`src/index.js`、`src/api.js`、`src/format.js`、`src/ui.js`、`src/views-system.js`、`src/views-tools.js`，运行于 `936×280` QuickJS `2020-07-05` 宿主，经内置 `http` 模块调 `127.0.0.1:19461`，提供系统概览/电源、系统服务列表、应用管理与设备日志四页控制台）。
 - `toolchains/`：可复现构建工具链：`armv7-musl/Dockerfile`（固定 SHA-256 的 Rust `1.96.0` 交叉编译镜像）、`armv7-musl/Dockerfile.mkfs-erofs`（Alpine 静态编译 `erofs-utils 1.7.1` 并校验无动态 `INTERP`）、`quickjs/quickjs_tool.c`（QuickJS `2020-07-05` 字节码编译与往返校验辅助程序）。
 - `scripts/`：`dev-env.sh`（将 `YDOPEN_HOME` 设为 `<repo>/.dev/home`）与 `.envrc`（direnv 自动加载）、`check-env.mjs`（`dev`/`preview`/`ydopen` 前置检查 Node `>= 22` 与 `YDOPEN_HOME`）、`build-device-bins.sh`（Docker 构建 `mkfs.erofs` 与 `ydopen-agent` 并跑容器内 `cargo test`）、`build-miniapp.ts`（下载校验 QuickJS `2020-07-05`、编译主机字节码工具、生成确定性 `.amr` 包）。
 - `.githooks/`：轻量 Git 钩子（`pre-commit` 在提交代码但未附带任何文档改动时打印按目录映射的提示，不阻断提交；执行 `npm run setup:hooks` 或 `git config core.hooksPath .githooks` 启用）。
@@ -83,7 +83,7 @@ cargo test --manifest-path apps/device/agent/Cargo.toml
 ```
 
 - **非特殊情况不碰 `.dev/home` 的数据**：里面存着从真机导出的 1.3 GB 原厂全量备份和设备关联配置。日常功能试验、冒烟验证一律用临时家目录 `YDOPEN_HOME=.local/try/<名字>`，测完即删。
-- **注意 Linux 专属测试不要漏跑**：本机 macOS 直接跑 `cargo test` 只会执行 `ydopen-agent` 的单元测试，`apps/device/agent/tests/supervisor.rs`（`#![cfg(target_os = "linux")]`）在 macOS 下会显示 `running 0 tests`。改了 `apps/device/agent/` 后必须跑 `npm run build:device` 在 Linux 容器里跑通进程守护集成测试（不要在 Linux 宿主机直接裸跑该二进制，它会读写 `/userdisk` 和 `/tmp`）。
+- **注意 Linux 专属测试不要漏跑**：本机 macOS 直接跑 `cargo test` 只会执行 `ydopen-agent` 的单元测试，`apps/device/agent/tests/` 下的集成测试（`#![cfg(target_os = "linux")]`）在 macOS 下会显示 `running 0 tests`。改了 `apps/device/agent/` 后必须跑 `npm run build:device` 在 Linux 容器里跑通进程守护集成测试（不要在 Linux 宿主机直接裸跑该二进制，它会读写 `/userdisk` 和 `/tmp`）。
 - **测试和文档里一律使用合成数据**：设备序列号（USB Serial / `CPU Serial`）、Wi-Fi IP、密码与哈希均现编合成，绝不从真机、本机配置、原厂固件私有密码哈希或实机日志中复制真实值进仓库。
 
 ## 约定
@@ -112,7 +112,7 @@ cargo test --manifest-path apps/device/agent/Cargo.toml
 ## 平台与运行环境
 
 - **电脑端路径只在一处算**：对外只有 `YDOPEN_HOME`，所有子路径只从 `apps/desktop/electron/paths.ts` 得出（含 Electron `userData` → `$YDOPEN_HOME/electron`），开发态和打包后走同一条代码路径，不加“开发态特例分支”，也不污染系统 `Application Support`。不要绕开 `npm run` 直接裸跑 `tsx apps/desktop/electron/cli.ts`，以免跳过 `scripts/check-env.mjs` 误读写 `~/.ydopen`。
-- **设备端路径严格收口**：只读根分区 `/` 只放极简开机跳板、只读保底 `/usr/bin/ydopen-agent` 与 `/etc/ydopen-release`（及只读保底 `/usr/bin/ydopen-adbd`、`/etc/ydopen/adb_keys` 与可选 `runOtaMgr.orig`，见 `docs/architecture.md` 第 4.1 节）；所有 Ydopen 自身的可写二进制、配置、日志与打包临时目录统一放在 `/userdisk/ydopen/`，内存态放在 `/run/ydopen/`（原厂宿主硬编码的防清退豁免标记 `/userdata/.disable_app_whitelist_clean` 由 `appWhitelistGuard` 服务按开关状态创建或移除）。不触碰原厂产测钩子 `/userdisk/skip_re/`，日常控制也不对只读文件做 `mount -o bind`。
+- **设备端路径严格收口**：只读根分区 `/` 只放极简开机跳板、只读保底 `/usr/bin/ydopen-agent` 与 `/etc/ydopen-release`（及只读保底 `/usr/bin/ydopen-adbd`、`/etc/ydopen/adb_keys` 与可选 `runOtaMgr.orig`，见 `docs/architecture.md` 第 4.1 节）；所有 Ydopen 自身的可写二进制、配置、日志与打包临时目录统一放在 `/userdisk/ydopen/`，内存态放在 `/run/ydopen/`（原厂宿主硬编码的防清退豁免标记 `/userdata/.disable_app_whitelist_clean` 由 `app-guard` 服务按开关状态创建或移除）。不触碰原厂产测钩子 `/userdisk/skip_re/`，日常控制也不对只读文件做 `mount -o bind`。
 - **三端同仓锁步内置**：`mkfs.erofs`、`ydopen-agent` 与 `ydopen-miniapp.amr`（合计 `< 900 KB`）随桌面端同仓构建打入安装包，保证 100% 离线可用，并通过 1 秒热更新 `/userdisk/ydopen/bin/ydopen-agent` 对齐协议，不背跨多代历史 HTTP 接口的兼容包袱（变更维度划分见 `docs/architecture.md` 第 3.2 节）。
 - **依赖版本与安装脚本白名单**：`package.json` 依赖写确切版本号（不带 `^` / `~`）；主进程运行期需要的放 `dependencies`，其余放 `devDependencies`；带生命周期脚本的 npm 包必须在根 `package.json` 的 `allowScripts` 中显式声明。
 

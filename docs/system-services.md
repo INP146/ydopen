@@ -2,11 +2,13 @@
 
 本文定义词典笔端的服务管理器（内置服务 + 用户自定义服务），以及从中拆出的「连接与授权」。存储字段的迁移规范见 [data-versioning.md](data-versioning.md)，无线隧道本身见 [wireless-ssh-tunnel.md](wireless-ssh-tunnel.md)，`ydopen-adbd` 见 [ydopen-adbd.md](ydopen-adbd.md)。
 
-> **落地状态**：第 1 步（桌面端拆出「连接与授权」）已落地；第 2 至 4 步尚未实现，第 3 至 9 节描述的是目标设计，不是现状。进度见第 10 节。
+> **落地状态**：第 1 步与第 2 步的通用服务模型已落地（请求来源检查除外），尚未在真机上验收；第 3、4 步（自定义服务）尚未实现，文中凡涉及自定义服务、开机保护、重启次数与退出原因的内容都是目标设计。进度见第 10 节。
 
 ---
 
 ## 1. 要解决的问题
+
+以下是重构前的情况：
 
 - **两类业务混在一起**：同一张卡片既管 `sshd` 进程启停，又管谁能登录（公钥、主机指纹）；无线配对则放在概览页。
 - **服务是写死的**：`services.rs` 用枚举和固定字段表示三项服务，每项各有一套路由、状态结构和界面卡片。新增一项要同时改 Agent、桌面端和笔端。
@@ -68,7 +70,7 @@
 
 缺失的键按默认值处理：**内置服务默认启用，自定义服务默认不启用**。整个文件损坏时结果相同，既保住救援通道，也不会意外启动用户程序。读取失败时不改写原文件，到下一次用户操作才写入。
 
-首个公开版本尚未发布，所以不迁移旧结构，并同时删除 `ssh/autostart` 与 `usb/adb_autostart` 两个旧开关文件的读写。已刷入只读槽的旧版保底 Agent 读不懂新结构，会按默认值启用 SSH 与 USB ADB，这正是保底版需要的行为。
+首个公开版本尚未发布，所以不迁移旧结构，也不再读写 `ssh/autostart` 与 `usb/adb_autostart` 两个旧开关文件。已刷入只读槽的旧版保底 Agent 读不懂新结构，会按默认值启用 SSH 与 USB ADB，这正是保底版需要的行为。
 
 ### 3.4 操作语义
 
@@ -78,7 +80,7 @@
 | `restart` | 不变 | `true`，并重新拉起进程 |
 | `enable` / `disable` | `true` / `false` | 不变 |
 
-与 `systemctl` 一致，开机自启和当前运行互不影响。现在的「启用即同时启动」由调用方显式发两次操作完成。
+与 `systemctl` 一致，开机自启和当前运行互不影响。需要「启用并立即启动」时，由调用方显式发两次操作。
 
 ### 3.5 状态
 
@@ -138,17 +140,17 @@ Agent 热更新很频繁，不应牵连用户程序。
 | `PUT /services/<id>` | 新建或替换自定义服务的定义 |
 | `DELETE /services/<id>` | 删除自定义服务 |
 | `POST /service-manager/resume` | 解除开机保护并启动已启用的自定义服务 |
-| `GET /auth/ssh` | 主机公钥与指纹、端口、Wi-Fi 地址 |
+| `GET /auth` | SSH 主机公钥与指纹、端口、Wi-Fi 地址，以及 SSH 与 ADB 授权公钥数量 |
 | `GET`、`POST /auth/ssh/keys` | SSH 登录公钥 |
 | `GET`、`POST /auth/adb/keys` | ADB 授权公钥 |
 
-直接替换 `/services/ssh`、`/services/usb`、`/services/miniapp-guard` 及其 `keys` 子路径，不保留别名。桌面端与笔端跟着 Agent 同步更新。服务日志沿用 `/debug/logs`，来源写作 `service:<id>`。
+`PUT`、`DELETE` 与 `/service-manager/resume` 属于第 3 步。旧的 `/services/usb`、`/services/miniapp-guard` 及各 `keys` 子路径已删除，不保留别名，桌面端、笔端与 Agent 必须同步更新。服务日志沿用 `/debug/logs`，来源写作 `service:<id>`。
 
 ## 7. 安全边界
 
 - **能访问 Agent 接口就等于拥有 root**。自定义服务把这一点变得直接，但它本来就成立：文件上传接口可以覆盖 `/userdisk/ydopen/config/ssh/authorized_keys`。因此不另设「服务创建权限」来假装隔离，而是如实写明，并守住入口。
 - **无线隧道私钥应当按 root 凭据保管**。`restrict`、`permitopen` 与 `command="/bin/false"` 只挡住直接开 shell 和转发其他端口。
-- **拒绝来自网页的请求**：桌面端把 Agent 映射到本机回环端口，浏览器里的网页也能向它发请求。第 2 步在分发路由前增加检查：`Host` 必须是回环地址，且不得带 `Origin`。实现前先在真机确认 Falcon 的 `http` 模块发出的请求头，避免误拒笔端应用。
+- **拒绝来自网页的请求**：桌面端把 Agent 映射到本机回环端口，浏览器里的网页也能向它发请求。计划在分发路由前检查：`Host` 必须是回环地址，且不得带 `Origin`。
 - **新建界面必须写明**：自定义服务以 root 运行，可以读写设备上的任何数据。
 
 ## 8. 日志

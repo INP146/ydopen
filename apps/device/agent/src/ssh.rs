@@ -4,11 +4,10 @@ use crate::paths::{
     SSH_RUNTIME_FALLBACK_CONFIG_PATH,
 };
 use crate::proc::{CommandDaemonExt, CommandTimeoutExt, ACTION_TIMEOUT, QUERY_TIMEOUT};
-use crate::services::{self, ServiceUnitId, ServiceUnitOp};
+use crate::services::{self, Observation, Service, ServiceState};
 use crate::ssh_keys;
 use crate::system::read_wifi_ips;
-use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use serde::Serialize;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -36,47 +35,17 @@ AllowTcpForwarding local
 Subsystem sftp internal-sftp
 ";
 
+const SSHD_BIN: &str = "/usr/sbin/sshd";
+
+/// Who can log in over SSH and how to recognize this device. Independent of `sshd` running.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct SshServiceStatus {
-    pub enabled: bool,
-    pub active: bool,
-    pub autostart: bool,
-    pub running: bool,
-    pub reconciling: bool,
-    pub pid: Option<u32>,
+pub struct SshAccess {
     pub port: u16,
+    pub wifi_ips: Vec<String>,
     pub host_key_fingerprint: Option<String>,
     pub host_key_public: Option<String>,
     pub authorized_keys_count: usize,
-    pub wifi_ips: Vec<String>,
-    pub last_error: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SshActionRequest {
-    pub action: String,
-    pub enabled: Option<bool>,
-    pub autostart: Option<bool>,
-}
-
-impl SshActionRequest {
-    pub fn from_query(q: &HashMap<String, String>) -> Result<Self, String> {
-        let action = q
-            .get("action")
-            .cloned()
-            .ok_or_else(|| String::from("缺少 action 参数"))?;
-        let enabled = q
-            .get("enabled")
-            .or_else(|| q.get("autostart"))
-            .map(|v| matches!(v.as_str(), "1" | "true" | "yes"));
-        Ok(Self {
-            action,
-            enabled,
-            autostart: enabled,
-        })
-    }
 }
 
 fn ssh_config_path() -> PathBuf {
@@ -283,7 +252,7 @@ fn inspect_single_sshd_listener_pid(
         return None;
     }
     let exe = fs::read_link(format!("/proc/{pid}/exe")).ok()?;
-    if exe != Path::new("/usr/sbin/sshd") {
+    if exe != Path::new(SSHD_BIN) {
         return None;
     }
     let cmdline = fs::read(format!("/proc/{pid}/cmdline")).ok()?;
@@ -476,26 +445,13 @@ pub(crate) fn read_beacon_ssh_info() -> Option<(u16, String)> {
     Some((port, host_key_public))
 }
 
-pub fn get_ssh_status() -> SshServiceStatus {
-    let unit = services::get_unit_snapshot(ServiceUnitId::Ssh);
-    let proc_info = inspect_owned_sshd_process();
-    let pid = proc_info.map(|(p, _)| p);
-    let cfg_kind = proc_info.map(|(_, kind)| kind);
-    let running = pid.is_some();
-    let reconciling = Path::new("/usr/sbin/sshd").exists() && (running != unit.active);
-    SshServiceStatus {
-        enabled: unit.enabled,
-        active: unit.active,
-        autostart: unit.enabled,
-        running,
-        reconciling,
-        pid,
-        port: read_ssh_port(cfg_kind),
+pub fn get_ssh_access() -> SshAccess {
+    SshAccess {
+        port: read_ssh_port(inspect_owned_sshd_process().map(|(_, kind)| kind)),
+        wifi_ips: read_wifi_ips(),
         host_key_fingerprint: read_ssh_fingerprint(),
         host_key_public: read_ssh_host_key_public(),
         authorized_keys_count: ssh_keys::count_authorized_keys_in(Path::new(SSH_CONFIG_DIR)),
-        wifi_ips: read_wifi_ips(),
-        last_error: services::get_last_ssh_error(),
     }
 }
 
@@ -509,7 +465,7 @@ fn read_last_sshd_log_line(log_file: &Path) -> Option<String> {
 }
 
 fn launch_sshd_with_config(cfg: &str, log_file: &Path) -> Result<(), String> {
-    let status = Command::new("/usr/sbin/sshd")
+    let status = Command::new(SSHD_BIN)
         .args(["-f", cfg, "-E", &log_file.to_string_lossy()])
         .isolate_daemon_fds()
         .status_timeout(ACTION_TIMEOUT)
@@ -534,7 +490,7 @@ fn launch_sshd_with_config(cfg: &str, log_file: &Path) -> Result<(), String> {
 }
 
 fn start_sshd() -> Result<(), String> {
-    if !Path::new("/usr/sbin/sshd").exists() {
+    if !Path::new(SSHD_BIN).exists() {
         return Ok(());
     }
     if verify_owned_sshd_pid().is_some() {
@@ -551,7 +507,7 @@ fn start_sshd() -> Result<(), String> {
     let primary_err: Option<String> = match ensure_ssh_config_files() {
         Ok(()) => {
             let cfg = ssh_config_path().to_string_lossy().into_owned();
-            match Command::new("/usr/sbin/sshd")
+            match Command::new(SSHD_BIN)
                 .args(["-t", "-f", &cfg])
                 .output_timeout(QUERY_TIMEOUT)
             {
@@ -579,7 +535,7 @@ fn start_sshd() -> Result<(), String> {
     }
     let (fallback_cfg, log_file) = ensure_runtime_fallback_ssh_env()?;
     let fallback_cfg_str = fallback_cfg.to_string_lossy().into_owned();
-    let check = Command::new("/usr/sbin/sshd")
+    let check = Command::new(SSHD_BIN)
         .args(["-t", "-f", &fallback_cfg_str])
         .output_timeout(QUERY_TIMEOUT)
         .map_err(|e| format!("校验内存保底 sshd_config 失败：{e}"))?;
@@ -618,80 +574,70 @@ fn stop_sshd() -> Result<(), String> {
     Ok(())
 }
 
-/// Reconciles live `sshd` listener state toward the authoritative `services` configuration.
-/// Caller must hold `services::lock_reconcile()`.
-pub fn reconcile_ssh_unit() {
-    if !Path::new("/usr/sbin/sshd").exists() {
-        return;
+pub struct SshService;
+
+impl Service for SshService {
+    fn id(&self) -> &'static str {
+        services::SSH
     }
-    let unit = services::get_unit_snapshot(ServiceUnitId::Ssh);
-    if unit.active {
-        if verify_owned_sshd_pid().is_none() {
-            match start_sshd() {
-                Ok(()) => {
-                    if services::set_last_ssh_error(None) {
-                        logging::info("sshd", "守护对账已恢复正常");
-                    }
-                }
-                Err(err) => {
-                    if services::set_last_ssh_error(Some(err.clone())) {
-                        logging::error("sshd", &format!("守护拉起失败：{err}"));
-                    }
-                }
-            }
-        } else {
-            let _ = services::set_last_ssh_error(None);
-        }
-    } else if verify_owned_sshd_pid().is_some() {
-        match stop_sshd() {
-            Ok(()) => {
-                let _ = services::set_last_ssh_error(None);
-            }
-            Err(err) => {
-                if services::set_last_ssh_error(Some(err.clone())) {
-                    logging::error("sshd", &format!("守护停止失败：{err}"));
-                }
-            }
-        }
+
+    fn name(&self) -> &'static str {
+        "OpenSSH"
     }
-}
 
-pub fn handle_ssh_action(req: SshActionRequest) -> Result<SshServiceStatus, String> {
-    let op = match req.action.as_str() {
-        "start" => ServiceUnitOp::Start,
-        "stop" => ServiceUnitOp::Stop,
-        "enable" => ServiceUnitOp::EnableService,
-        "disable" => ServiceUnitOp::DisableService,
-        "autostart" => {
-            let flag = req.enabled.or(req.autostart).unwrap_or(true);
-            if flag {
-                ServiceUnitOp::EnableService
-            } else {
-                ServiceUnitOp::DisableService
-            }
-        }
-        other => return Err(format!("不支持的 SSH 操作：{other}")),
-    };
+    fn description(&self) -> &'static str {
+        "通过 Wi-Fi 登录终端，也承载电脑端的无线连接"
+    }
 
-    let _ = ensure_ssh_config_files();
-    let _guard = services::lock_reconcile();
-    let next = services::mutate_unit(ServiceUnitId::Ssh, op)?;
-
-    let reconcile_res = if next.active {
+    fn start(&self) -> Result<(), String> {
         start_sshd()
-    } else {
+    }
+
+    /// Only listeners are stopped; sessions that are already open stay connected.
+    fn stop(&self) -> Result<(), String> {
         stop_sshd()
-    };
-    match reconcile_res {
-        Ok(()) => {
-            let _ = services::set_last_ssh_error(None);
+    }
+
+    fn reconcile(&self, _first_boot: bool) {
+        if !Path::new(SSHD_BIN).exists() {
+            return;
         }
-        Err(err) => {
-            let _ = services::set_last_ssh_error(Some(err.clone()));
-            return Err(err);
+        let active = services::is_active(self.id());
+        let running = verify_owned_sshd_pid().is_some();
+        let result = match (active, running) {
+            (true, false) => start_sshd(),
+            (false, true) => stop_sshd(),
+            _ => Ok(()),
+        };
+        let error = result.err();
+        if services::set_last_error(self.id(), error.clone()) {
+            match error {
+                Some(err) => logging::error("sshd", &format!("守护对账失败：{err}")),
+                None => logging::info("sshd", "守护对账已恢复正常"),
+            }
         }
     }
-    Ok(get_ssh_status())
+
+    fn observe(&self, active: bool, has_error: bool) -> Observation {
+        if !Path::new(SSHD_BIN).exists() {
+            return Observation {
+                state: if active {
+                    ServiceState::Failed
+                } else {
+                    ServiceState::Stopped
+                },
+                pid: None,
+                detail: Some(format!("系统中没有 {SSHD_BIN}")),
+            };
+        }
+        let process = inspect_owned_sshd_process();
+        let (pid, kind) = (process.map(|(pid, _)| pid), process.map(|(_, kind)| kind));
+        Observation {
+            state: ServiceState::converging(active, pid.is_some(), has_error),
+            pid,
+            detail: pid.map(|_| format!("端口 {}", read_ssh_port(kind))),
+        }
+    }
 }
 
 #[cfg(test)]

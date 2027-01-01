@@ -30,7 +30,7 @@
 设备端不跑桌面端的迁移链，靠两条简洁规则保证跨版本平滑演进：
 
 - **`/etc/ydopen-release`（只读槽键值文本）**：采用行级 `key=value` 纯文本，解析器忽略未知键、缺失的新键按默认值处理，使新版 `ydopen-agent` 与桌面端总能读懂早期配方刷出的只读槽。
-- **`/userdisk/ydopen/config/`**：三项系统服务持久化开关统一存于带 `schema` 字段的 `/userdisk/ydopen/config/services.json`（通过字段默认值容忍缺失新键，并兼容读取旧版 `ssh/autostart`、`usb/adb_autostart` 单文件开关；运行期临时状态存于 `/run/ydopen/services-runtime.json`，重启自动清空），SSH 配置为标准 OpenSSH `sshd_config` 与 `authorized_keys`；`ydopen-agent` 读取失败或遇到配置损坏时，一律回退救援安全默认值与内存 `/run/ydopen/` 内置保底配置，绝不因旧配置格式异常而导致 SSH/USB 失联。
+- **`/userdisk/ydopen/config/`**：三项系统服务持久化开关统一存于带 `schema` 字段的 `/userdisk/ydopen/config/services.json`（字段与默认值见 [system-services.md](system-services.md) 第 3.3 节；运行期临时状态存于 `/run/ydopen/services-runtime.json`，重启自动清空），SSH 配置为标准 OpenSSH `sshd_config` 与 `authorized_keys`；`ydopen-agent` 读取失败或遇到配置损坏时，一律回退救援安全默认值与内存 `/run/ydopen/` 内置保底配置，绝不因旧配置格式异常而导致 SSH/USB 失联。
 
 ## 兜底检查（首次公开发版前落地）
 

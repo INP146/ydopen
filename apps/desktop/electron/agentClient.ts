@@ -8,19 +8,16 @@ import type {
   AdbAuthorizedKeysSnapshot,
   AgentRunningFrom,
   ClearableDeviceLogSource,
+  DeviceAccessSummary,
   DeviceDirectoryListing,
   DeviceLogReadRequest,
   DeviceLogReadResult,
-  MiniappGuardControlAction,
-  MiniappGuardSummary,
   ScreenInputRequest,
   ScreenInputResponse,
   ScreenStreamPacket,
+  ServiceAction,
+  ServiceSummary,
   SshAuthorizedKeyEntry,
-  SshControlAction,
-  SshServiceSummary,
-  UsbControlRequest,
-  UsbServiceSummary,
   OtaPackageOffer,
 } from '../shared/ipc.js';
 import type { AdbClient } from './adbClient.js';
@@ -246,55 +243,6 @@ export interface AgentSystemStatus {
   otaDisabled: boolean;
 }
 
-export type AgentSshStatus = Omit<SshServiceSummary, 'enabled' | 'active'> & {
-  enabled?: boolean;
-  active?: boolean;
-};
-
-export type AgentRawUsbStatus = Omit<
-  UsbServiceSummary,
-  'adbEnabled' | 'adbActive' | 'usbAttached'
-> & {
-  adbEnabled?: boolean;
-  adbActive?: boolean;
-  usbAttached?: boolean;
-};
-
-export function normalizeAgentSshStatus(raw: AgentSshStatus): SshServiceSummary {
-  const enabled = raw.enabled ?? raw.autostart;
-  const active = raw.active ?? raw.running;
-  return {
-    enabled,
-    active,
-    autostart: enabled,
-    running: raw.running,
-    reconciling: raw.reconciling ?? active !== raw.running,
-    pid: raw.pid,
-    port: raw.port,
-    hostKeyFingerprint: raw.hostKeyFingerprint,
-    hostKeyPublic: raw.hostKeyPublic ?? null,
-    authorizedKeysCount: raw.authorizedKeysCount,
-    wifiIps: raw.wifiIps ?? [],
-    lastError: raw.lastError ?? null,
-  };
-}
-
-export function normalizeAgentUsbStatus(raw: AgentRawUsbStatus): UsbServiceSummary {
-  const adbEnabled = raw.adbEnabled ?? raw.adbAutostart;
-  const adbActive = raw.adbActive ?? (raw.adbRunning || raw.adbEnabledInConfig);
-  return {
-    adbEnabled,
-    adbActive,
-    adbAutostart: adbEnabled,
-    adbRunning: raw.adbRunning,
-    adbEnabledInConfig: raw.adbEnabledInConfig,
-    usbAttached: raw.usbAttached ?? true,
-    adbReconciling: raw.adbReconciling ?? false,
-    adbKeysCount: raw.adbKeysCount ?? 0,
-    lastError: raw.lastError ?? null,
-  };
-}
-
 export interface AgentInstalledApp {
   appId: string;
   appName: string;
@@ -410,76 +358,58 @@ export class UsbAgentClient {
     return this.requestJson<AgentSystemStatus>('GET', '/system/status');
   }
 
-  async getSshStatus(): Promise<SshServiceSummary> {
-    const raw = await this.requestJson<AgentSshStatus>('GET', '/services/ssh');
-    return normalizeAgentSshStatus(raw);
+  async listServices(): Promise<ServiceSummary[]> {
+    const res = await this.requestJson<{ services: ServiceSummary[] }>('GET', '/services');
+    return res.services;
   }
 
-  async controlSsh(
-    action: SshControlAction,
-    enabled?: boolean,
-  ): Promise<SshServiceSummary> {
-    const raw = await this.requestJson<AgentSshStatus>('POST', '/services/ssh', {
-      action,
-      enabled,
-      autostart: enabled,
-    });
-    return normalizeAgentSshStatus(raw);
+  controlService(id: string, action: ServiceAction): Promise<ServiceSummary> {
+    // 启动 sshd 最长约 20 秒，给足时间以免把仍在执行的操作报成失败。
+    return this.requestJson<ServiceSummary>(
+      'POST',
+      `/services/${encodeURIComponent(id)}/action`,
+      { action },
+      25_000,
+    );
+  }
+
+  getAccess(): Promise<DeviceAccessSummary> {
+    return this.requestJson<DeviceAccessSummary>('GET', '/auth');
   }
 
   listSshKeys(): Promise<{ keys: SshAuthorizedKeyEntry[] }> {
-    return this.requestJson<{ keys: SshAuthorizedKeyEntry[] }>('GET', '/services/ssh/keys');
+    return this.requestJson<{ keys: SshAuthorizedKeyEntry[] }>('GET', '/auth/ssh/keys');
   }
 
   addSshKey(publicKey: string): Promise<{ keys: SshAuthorizedKeyEntry[] }> {
-    return this.requestJson<{ keys: SshAuthorizedKeyEntry[] }>('POST', '/services/ssh/keys', {
+    return this.requestJson<{ keys: SshAuthorizedKeyEntry[] }>('POST', '/auth/ssh/keys', {
       action: 'add',
       publicKey,
     });
   }
 
   removeSshKey(keyId: string): Promise<{ keys: SshAuthorizedKeyEntry[] }> {
-    return this.requestJson<{ keys: SshAuthorizedKeyEntry[] }>('POST', '/services/ssh/keys', {
+    return this.requestJson<{ keys: SshAuthorizedKeyEntry[] }>('POST', '/auth/ssh/keys', {
       action: 'remove',
       keyId,
     });
   }
 
-  async getUsbStatus(): Promise<UsbServiceSummary> {
-    const raw = await this.requestJson<AgentRawUsbStatus>('GET', '/services/usb');
-    return normalizeAgentUsbStatus(raw);
-  }
-
-  async controlUsb(req: UsbControlRequest): Promise<UsbServiceSummary> {
-    const raw = await this.requestJson<AgentRawUsbStatus>('POST', '/services/usb', req);
-    return normalizeAgentUsbStatus(raw);
-  }
-
   listAdbKeys(): Promise<AdbAuthorizedKeysSnapshot> {
-    return this.requestJson<AdbAuthorizedKeysSnapshot>('GET', '/services/usb/keys');
+    return this.requestJson<AdbAuthorizedKeysSnapshot>('GET', '/auth/adb/keys');
   }
 
   addAdbKey(key: string): Promise<AdbAuthorizedKeysSnapshot> {
-    return this.requestJson<AdbAuthorizedKeysSnapshot>('POST', '/services/usb/keys', {
+    return this.requestJson<AdbAuthorizedKeysSnapshot>('POST', '/auth/adb/keys', {
       action: 'add',
       key,
     });
   }
 
   removeAdbKey(key: string): Promise<AdbAuthorizedKeysSnapshot> {
-    return this.requestJson<AdbAuthorizedKeysSnapshot>('POST', '/services/usb/keys', {
+    return this.requestJson<AdbAuthorizedKeysSnapshot>('POST', '/auth/adb/keys', {
       action: 'remove',
       key,
-    });
-  }
-
-  getMiniappGuardStatus(): Promise<MiniappGuardSummary> {
-    return this.requestJson<MiniappGuardSummary>('GET', '/services/miniapp-guard');
-  }
-
-  controlMiniappGuard(action: MiniappGuardControlAction): Promise<MiniappGuardSummary> {
-    return this.requestJson<MiniappGuardSummary>('POST', '/services/miniapp-guard', {
-      action,
     });
   }
 

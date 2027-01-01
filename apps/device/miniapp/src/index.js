@@ -4,17 +4,15 @@ import {
   fetchCoreSnapshot,
   fetchDeviceLogs,
   fetchInstalledApps,
-  fetchSshKeys,
   launchAppById,
-  postAppGuardAction,
-  postSshAction,
-  postUsbAction,
+  postServiceAction,
   triggerDeviceReboot,
   uninstallAppById
 } from './api.js';
 import {
-  deriveServiceSummary,
+  describeServiceState,
   formatUptime,
+  servicesTone,
   truncateVisual
 } from './format.js';
 import { PALETTE, badge, btn, dot, txt } from './ui.js';
@@ -56,7 +54,6 @@ const component = {
   data() {
     return {
       tab: '系统概览',
-      serviceUnit: 'ssh',
       busy: false,
       autoRefresh: true,
       agentOnline: false,
@@ -65,10 +62,8 @@ const component = {
       confirmKey: '',
       health: null,
       sys: null,
-      ssh: null,
-      sshKeys: [],
-      usb: null,
-      appGuard: null,
+      services: [],
+      access: null,
       apps: [],
       appsFilter: 'user',
       logSource: 'agent',
@@ -118,19 +113,6 @@ const component = {
       this.confirmKey = '';
       this.refreshAll(false);
     },
-    setServiceUnit(unit) {
-      this.serviceUnit = unit || 'ssh';
-      this.confirmKey = '';
-      if (this.serviceUnit === 'ssh') {
-        this.refreshAll(true);
-      }
-    },
-    openServiceUnit(unit) {
-      this.serviceUnit = unit || 'ssh';
-      this.tab = '系统服务';
-      this.confirmKey = '';
-      this.refreshAll(false);
-    },
     setAppsFilter(mode) {
       this.appsFilter = mode;
       this.confirmKey = '';
@@ -151,18 +133,11 @@ const component = {
         if (!alive) return;
         this.health = core.health;
         this.sys = core.sys;
-        this.ssh = core.ssh;
-        this.usb = core.usb;
-        this.appGuard = core.appGuard;
+        this.services = core.services;
+        this.access = core.access;
         this.agentOnline = true;
 
-        if (this.tab === '系统服务' && this.serviceUnit === 'ssh') {
-          try {
-            this.sshKeys = await fetchSshKeys();
-          } catch (_e) {
-            this.sshKeys = [];
-          }
-        } else if (this.tab === '应用管理' || this.apps.length === 0) {
+        if (this.tab === '应用管理' || this.apps.length === 0) {
           try {
             this.apps = await fetchInstalledApps();
           } catch (_e) {
@@ -179,14 +154,12 @@ const component = {
         }
 
         if (!silent) {
-          const svc = deriveServiceSummary(core.ssh, core.usb, core.appGuard);
           this.setStatus(
-            '状态已同步 · SSH ' +
-              svc.ssh.shortLabel +
-              ' · ADB ' +
-              svc.adb.shortLabel +
-              ' · 防清退 ' +
-              svc.guard.shortLabel,
+            '状态已同步 · ' +
+              core.services
+                .slice(0, 3)
+                .map((svc) => svc.name + ' ' + describeServiceState(svc.state).label)
+                .join(' · '),
             'emerald'
           );
         }
@@ -201,77 +174,22 @@ const component = {
         this.busy = false;
       }
     },
-    async runSshAction(query) {
+    async runServiceAction(service, action) {
       if (this.busy || !alive) return;
-      const action = String(query).replace(/^action=/, '');
       this.busy = true;
       try {
-        const nextSsh = await postSshAction(action);
+        const next = await postServiceAction(service.id, action);
         if (!alive) return;
-        this.ssh = nextSsh;
-        const svc = deriveServiceSummary(nextSsh, this.usb, this.appGuard).ssh;
+        this.services = this.services.map((item) => (item.id === next.id ? next : item));
+        const state = describeServiceState(next.state);
         this.setStatus(
-          'OpenSSH：' + svc.shortLabel + ' · 开机自启守护：' + (svc.enabled ? '开' : '关'),
-          svc.tone
+          next.name + '：' + state.label + ' · 开机自启：' + (next.enabled ? '开' : '关'),
+          state.tone
         );
       } catch (err) {
         if (!alive) return;
         this.setStatus(
-          'SSH 操作失败：' + (err && err.message ? err.message : String(err)),
-          'rose'
-        );
-      } finally {
-        this.busy = false;
-      }
-    },
-    async runUsbAction(query) {
-      if (this.busy || !alive) return;
-      const action = String(query).replace(/^action=/, '');
-      this.busy = true;
-      try {
-        const nextUsb = await postUsbAction(action);
-        if (!alive) return;
-        this.usb = nextUsb;
-        const svc = deriveServiceSummary(this.ssh, nextUsb, this.appGuard);
-        this.setStatus(
-          'USB ADB：' +
-            svc.adb.shortLabel +
-            ' (自启:' +
-            (svc.adb.enabled ? '开' : '关') +
-            ') · RSA 公钥：' +
-            svc.adb.adbKeysCount +
-            ' 把',
-          'emerald'
-        );
-      } catch (err) {
-        if (!alive) return;
-        this.setStatus(
-          'USB 操作失败：' + (err && err.message ? err.message : String(err)),
-          'rose'
-        );
-      } finally {
-        this.busy = false;
-      }
-    },
-    async runAppGuardAction(query) {
-      if (this.busy || !alive) return;
-      const action = String(query).replace(/^action=/, '');
-      this.busy = true;
-      try {
-        const nextGuard = await postAppGuardAction(action);
-        if (!alive) return;
-        this.appGuard = nextGuard;
-        this.setStatus(
-          '自制应用防清退保护：' +
-            (nextGuard.active ? '生效中' : '已暂停') +
-            ' · 自启服务：' +
-            (nextGuard.enabled ? '开' : '关'),
-          nextGuard.active ? 'emerald' : 'amber'
-        );
-      } catch (err) {
-        if (!alive) return;
-        this.setStatus(
-          '防清退操作失败：' + (err && err.message ? err.message : String(err)),
+          service.name + ' 操作失败：' + (err && err.message ? err.message : String(err)),
           'rose'
         );
       } finally {
@@ -375,7 +293,6 @@ const component = {
   render(h) {
     const sys = this.sys;
     const health = this.health;
-    const svc = deriveServiceSummary(this.ssh, this.usb, this.appGuard);
 
     let mainView;
     if (!this.agentOnline || !sys) {
@@ -403,17 +320,10 @@ const component = {
       }
       if (tabName === '系统概览') return dot(h, 'emerald', 0, 6);
       if (tabName === '系统服务') {
-        const needsAttention = svc.guard.supported && !svc.guard.active;
-        const anyRunning = svc.ssh.running || svc.adb.active;
-        return dot(h, needsAttention ? 'amber' : anyRunning ? 'emerald' : 'slate', 0, 6);
+        return dot(h, servicesTone(this.services), 0, 6);
       }
       if (tabName === '应用管理') {
-        return txt(
-          h,
-          this.apps.length ? String(this.apps.length) : '·',
-          12,
-          svc.guard.active ? '#38bdf8' : '#fbbf24'
-        );
+        return txt(h, this.apps.length ? String(this.apps.length) : '·', 12, '#38bdf8');
       }
       return txt(h, '›', 14, PALETTE.textDim);
     };

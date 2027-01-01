@@ -16,7 +16,6 @@ import type {
   HardPersistenceOptions,
   HardPersistenceProgressEvent,
   HistoryWordEntry,
-  MiniappGuardControlAction,
   OtaDownloadProgressEvent,
   OtaSynthesisProgressEvent,
   PhotoAlbumSourceId,
@@ -73,7 +72,7 @@ const api: YdopenDesktopApi = {
   hotUpdateAgent: (customBinaryPath?: string) =>
     ipcRenderer.invoke('ydopen:hotUpdateAgent', customBinaryPath),
   pickAndHotUpdateAgent: () => ipcRenderer.invoke('ydopen:pickAndHotUpdateAgent'),
-  controlSsh: (action, enabled) => ipcRenderer.invoke('ydopen:controlSsh', action, enabled),
+  controlService: (id, action) => ipcRenderer.invoke('ydopen:controlService', id, action),
   listLocalSshPublicKeys: () => ipcRenderer.invoke('ydopen:listLocalSshPublicKeys'),
   listDeviceSshKeys: () => ipcRenderer.invoke('ydopen:listDeviceSshKeys'),
   addDeviceSshKey: (publicKey: string) =>
@@ -82,15 +81,12 @@ const api: YdopenDesktopApi = {
     ipcRenderer.invoke('ydopen:removeDeviceSshKey', keyId),
   openSshTerminal: (host: string, port?: number) =>
     ipcRenderer.invoke('ydopen:openSshTerminal', host, port),
-  controlUsb: (req) => ipcRenderer.invoke('ydopen:controlUsb', req),
   listLocalAdbPublicKeys: () => ipcRenderer.invoke('ydopen:listLocalAdbPublicKeys'),
   listDeviceAdbKeys: () => ipcRenderer.invoke('ydopen:listDeviceAdbKeys'),
   addDeviceAdbKey: (publicKey: string) =>
     ipcRenderer.invoke('ydopen:addDeviceAdbKey', publicKey),
   removeDeviceAdbKey: (publicKey: string) =>
     ipcRenderer.invoke('ydopen:removeDeviceAdbKey', publicKey),
-  controlMiniappGuard: (action: MiniappGuardControlAction) =>
-    ipcRenderer.invoke('ydopen:controlMiniappGuard', action),
   listInstalledApps: () => ipcRenderer.invoke('ydopen:listInstalledApps'),
   pickAndInstallAmr: (launchAfterInstall?: boolean) =>
     ipcRenderer.invoke('ydopen:pickAndInstallAmr', launchAfterInstall),

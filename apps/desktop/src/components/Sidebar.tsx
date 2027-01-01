@@ -16,6 +16,7 @@ import reciterIconUrl from '../assets/stock-icons/reciter.png';
 import stockConfigIconUrl from '../assets/stock-icons/stockconfig.png';
 import wordbookIconUrl from '../assets/stock-icons/wordbook.png';
 import { cn } from '../lib/utils.js';
+import { needsAttention } from '../modules/services/serviceModel.js';
 import type { ToolboxModuleKey } from '../navigation.js';
 import { Badge } from './ui/badge.js';
 
@@ -39,9 +40,7 @@ export function Sidebar({ activeModule, snapshot, onSelectModule }: SidebarProps
   const goldenCount = snapshot?.backups.filter((b) => b.isGoldenStock).length ?? 0;
   const appCount = snapshot?.installedApps.length ?? 0;
   const agentOnline = Boolean(snapshot?.agent.reachable);
-  const servicesAttention = Boolean(
-    snapshot?.agent.miniappGuard && !snapshot.agent.miniappGuard.active,
-  );
+  const servicesAttention = Boolean(snapshot?.agent.services.some(needsAttention));
 
   const workbenchItems: NavItemDescriptor[] = [
     {

@@ -1,9 +1,9 @@
-/* Core system tabs: Offline diagnostic, Overview & Power, and Unified System Services. */
+/* Core system tabs: Offline diagnostic, Overview & Power, and the system service list. */
 import {
   calcCpuStats,
   calcDiskStats,
   calcMemoryStats,
-  deriveServiceSummary,
+  describeServiceState,
   formatLoadAvg,
   formatUptime,
   isSlotConfirmed,
@@ -63,7 +63,7 @@ function serviceTile(h, title, stateText, tone, onClick, isRight = false) {
   return h(
     'div',
     {
-      on: { click: onClick },
+      on: onClick ? { click: onClick } : {},
       style: {
         width: '107px',
         height: '42px',
@@ -81,7 +81,7 @@ function serviceTile(h, title, stateText, tone, onClick, isRight = false) {
     [
       h('div', { style: { flexDirection: 'row', alignItems: 'center' } }, [
         dot(h, tone, 5, 6),
-        txt(h, title, 13, PALETTE.textPrimary)
+        txt(h, truncateVisual(title, 10), 13, PALETTE.textPrimary)
       ]),
       txt(h, stateText, 12, PALETTE.textMuted, { marginTop: '2px' })
     ]
@@ -91,7 +91,7 @@ function serviceTile(h, title, stateText, tone, onClick, isRight = false) {
 export function renderOverviewTab(h, vm) {
   const sys = vm.sys;
   const health = vm.health || {};
-  const svc = deriveServiceSummary(vm.ssh, vm.usb, vm.appGuard);
+  const services = Array.isArray(vm.services) ? vm.services : [];
   const cpu = calcCpuStats(sys.cpu);
   const mem = calcMemoryStats(sys.memory);
   const disk = calcDiskStats(sys.userdisk);
@@ -110,6 +110,25 @@ export function renderOverviewTab(h, vm) {
       : sys.inactiveSlotHardened === false
         ? '原厂'
         : '未探';
+  const sshKeyCount = (vm.access && vm.access.ssh && vm.access.ssh.authorizedKeysCount) || 0;
+  const adbKeyCount = (vm.access && vm.access.adb && vm.access.adb.authorizedKeysCount) || 0;
+  const openServices = () => vm.selectTab('系统服务');
+  const tiles = services.slice(0, 3).map((service) => {
+    const state = describeServiceState(service.state);
+    return { title: service.name, text: state.label, tone: state.tone, onClick: openServices };
+  });
+  tiles.push({
+    title: '授权公钥',
+    text: 'SSH ' + sshKeyCount + ' · ADB ' + adbKeyCount,
+    tone: sshKeyCount + adbKeyCount > 0 ? 'emerald' : 'slate',
+    onClick: null
+  });
+  const tileRow = (items, marginTop) =>
+    h(
+      'div',
+      { style: { flexDirection: 'row', marginTop: marginTop + 'px' } },
+      items.map((t, idx) => serviceTile(h, t.title, t.text, t.tone, t.onClick, idx === 1))
+    );
   const primaryIp =
     sys.wifiIps && sys.wifiIps.length ? sys.wifiIps[0] : 'Wi-Fi 未连接';
 
@@ -305,36 +324,8 @@ export function renderOverviewTab(h, vm) {
           )
         ]
       ),
-      h('div', { style: { flexDirection: 'row', marginTop: '8px' } }, [
-        serviceTile(h, 'OpenSSH', svc.ssh.shortLabel, svc.ssh.tone, () =>
-          vm.openServiceUnit('ssh')
-        ),
-        serviceTile(
-          h,
-          'USB ADB',
-          svc.adb.shortLabel,
-          svc.adb.tone,
-          () => vm.openServiceUnit('usb'),
-          true
-        )
-      ]),
-      h('div', { style: { flexDirection: 'row', marginTop: '6px' } }, [
-        serviceTile(
-          h,
-          'ADB 公钥',
-          svc.adb.adbKeysCount + ' 把',
-          svc.adb.adbKeysCount > 0 ? 'emerald' : 'amber',
-          () => vm.openServiceUnit('usb')
-        ),
-        serviceTile(
-          h,
-          '防清退',
-          svc.guard.shortLabel,
-          svc.guard.tone,
-          () => vm.openServiceUnit('guard'),
-          true
-        )
-      ]),
+      tileRow(tiles.slice(0, 2), 8),
+      tileRow(tiles.slice(2, 4), 6),
       h(
         'div',
         { style: { flexDirection: 'row', alignItems: 'center', marginTop: '11px' } },
@@ -376,21 +367,29 @@ export function renderOverviewTab(h, vm) {
   ]);
 }
 
-function renderServiceSubTabButton(h, selected, label, statusText, tone, width, marginRight, onClick) {
+function renderServiceRow(h, vm, service) {
+  const state = describeServiceState(service.state);
+  const facts = [
+    service.detail,
+    service.pid ? 'PID ' + service.pid : '',
+    typeof service.uptimeSec === 'number' ? '已运行 ' + formatUptime(service.uptimeSec) : ''
+  ].filter(Boolean);
+  const hint = service.lastError || facts.join(' · ') || service.description;
+
   return h(
     'div',
     {
-      on: { click: onClick },
+      key: 'service-' + service.id,
       style: {
-        width: width + 'px',
-        height: '32px',
-        marginRight: marginRight + 'px',
-        borderRadius: '6px',
+        width: '744px',
+        height: '60px',
+        marginBottom: '7px',
+        borderRadius: '7px',
+        backgroundColor: PALETTE.bgCard,
         borderWidth: '1px',
-        borderColor: selected ? PALETTE.borderActive : '#1c2436',
-        backgroundColor: selected ? PALETTE.bgTabActive : PALETTE.bgCard,
-        paddingLeft: '9px',
-        paddingRight: '8px',
+        borderColor: PALETTE.border,
+        paddingLeft: '12px',
+        paddingRight: '10px',
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'space-between',
@@ -398,483 +397,80 @@ function renderServiceSubTabButton(h, selected, label, statusText, tone, width, 
       }
     },
     [
-      h('div', { style: { flexDirection: 'row', alignItems: 'center' } }, [
-        dot(h, tone, 6, 6),
-        txt(h, label, 13, selected ? '#ffffff' : PALETTE.textSecondary)
+      h('div', { style: { width: '464px', flexDirection: 'column' } }, [
+        h('div', { style: { flexDirection: 'row', alignItems: 'center' } }, [
+          txt(h, truncateVisual(service.name, 28), 16, PALETTE.textPrimary, {
+            marginRight: '9px'
+          }),
+          badge(h, state.label, state.tone)
+        ]),
+        txt(
+          h,
+          truncateVisual(hint, 68),
+          12,
+          service.lastError ? '#fda4af' : PALETTE.textMuted,
+          { marginTop: '4px' }
+        )
       ]),
-      txt(h, statusText, 12, selected ? '#7dd3fc' : PALETTE.textDim)
+      h(
+        'div',
+        {
+          style: {
+            width: '246px',
+            flexDirection: 'row',
+            justifyContent: 'flex-end',
+            alignItems: 'center'
+          }
+        },
+        [
+          btn(
+            h,
+            service.enabled ? '自启：开' : '自启：关',
+            () => vm.runServiceAction(service, service.enabled ? 'disable' : 'enable'),
+            {
+              variant: service.enabled ? 'primary' : 'secondary',
+              width: 86,
+              height: 34,
+              marginRight: 8,
+              fontSize: 13,
+              disabled: vm.busy
+            }
+          ),
+          btn(
+            h,
+            service.active ? '停止' : '启动',
+            () => vm.runServiceAction(service, service.active ? 'stop' : 'start'),
+            {
+              variant: service.active ? 'secondary' : 'emerald',
+              width: 68,
+              height: 34,
+              marginRight: 8,
+              fontSize: 13,
+              disabled: vm.busy
+            }
+          ),
+          btn(h, '重启', () => vm.runServiceAction(service, 'restart'), {
+            variant: 'ghost',
+            width: 68,
+            height: 34,
+            fontSize: 13,
+            disabled: vm.busy || !service.active
+          })
+        ]
+      )
     ]
-  );
-}
-
-function renderSshUnitPanel(h, vm, svc) {
-  const ssh = vm.ssh || {};
-  const sshSvc = svc.ssh;
-  const ips =
-    ssh.wifiIps && ssh.wifiIps.length ? ssh.wifiIps : (vm.sys && vm.sys.wifiIps) || [];
-  const cmdText = ips.length
-    ? 'ssh root@' + ips[0] + (sshSvc.port !== 22 ? ' -p ' + sshSvc.port : '')
-    : '请先在系统设置连接 Wi-Fi 以获取局域网 IPv4';
-  const keys = Array.isArray(vm.sshKeys) ? vm.sshKeys : [];
-
-  const leftCard = card(
-    h,
-    [
-      h(
-        'div',
-        {
-          style: {
-            width: '428px',
-            flexDirection: 'row',
-            alignItems: 'center',
-            justifyContent: 'space-between'
-          }
-        },
-        [
-          txt(h, 'OpenSSH 无线终端', 17, PALETTE.textPrimary),
-          h('div', { style: { flexDirection: 'row', alignItems: 'center' } }, [
-            badge(
-              h,
-              sshSvc.running
-                ? '运行中 PID ' + sshSvc.pid
-                : sshSvc.active
-                  ? '守护拉起中'
-                  : '已停止',
-              sshSvc.tone,
-              { marginRight: '6px' }
-            ),
-            badge(h, sshSvc.enabled ? '自启:开' : '自启:关', sshSvc.enabled ? 'sky' : 'slate')
-          ])
-        ]
-      ),
-      h(
-        'div',
-        {
-          style: {
-            width: '428px',
-            height: '44px',
-            marginTop: '7px',
-            borderRadius: '6px',
-            backgroundColor: PALETTE.bgCardInset,
-            borderWidth: '1px',
-            borderColor: '#1e273a',
-            paddingLeft: '11px',
-            paddingRight: '11px',
-            justifyContent: 'center'
-          }
-        },
-        [
-          txt(
-            h,
-            '局域网命令（端口 ' + sshSvc.port + '）：' + truncateVisual(cmdText, 30),
-            13,
-            ips.length ? '#38bdf8' : PALETTE.textMuted
-          )
-        ]
-      ),
-      txt(
-        h,
-        '开启系统服务后，Agent 每 2 秒巡检守护，防原厂开关误杀 sshd。',
-        12,
-        PALETTE.textDim,
-        { marginTop: '6px' }
-      ),
-      h(
-        'div',
-        { style: { flexDirection: 'row', alignItems: 'center', marginTop: '8px' } },
-        [
-          btn(
-            h,
-            sshSvc.active ? '停止当前服务' : '立即启动服务',
-            () => vm.runSshAction(sshSvc.active ? 'action=stop' : 'action=start'),
-            {
-              variant: sshSvc.active ? 'secondary' : 'emerald',
-              width: 156,
-              height: 34,
-              marginRight: 10,
-              fontSize: 13,
-              disabled: vm.busy
-            }
-          ),
-          btn(
-            h,
-            sshSvc.enabled ? '开机自启守护：开' : '开机自启守护：关',
-            () => vm.runSshAction(sshSvc.enabled ? 'action=disable' : 'action=enable'),
-            {
-              variant: sshSvc.enabled ? 'primary' : 'secondary',
-              width: 194,
-              height: 34,
-              fontSize: 13,
-              disabled: vm.busy
-            }
-          )
-        ]
-      )
-    ],
-    { width: '452px', height: '160px', marginRight: '12px' }
-  );
-
-  const keyPreviewNodes =
-    keys.length === 0
-      ? [
-          txt(h, '当前尚未写入免密公钥', 13, PALETTE.textSecondary, { marginTop: '12px' }),
-          txt(
-            h,
-            '可在电脑端「系统服务」模块一键扫描导入本机 ~/.ssh/*.pub 公钥。',
-            12,
-            PALETTE.textMuted,
-            { marginTop: '7px' }
-          )
-        ]
-      : keys.slice(0, 2).map((k, idx) =>
-          h(
-            'div',
-            {
-              key: 'sshkey-' + idx,
-              style: {
-                width: '268px',
-                height: '46px',
-                marginTop: idx === 0 ? '8px' : '6px',
-                borderRadius: '6px',
-                backgroundColor: PALETTE.bgCardInset,
-                borderWidth: '1px',
-                borderColor: '#1d2536',
-                paddingLeft: '10px',
-                paddingRight: '10px',
-                justifyContent: 'center'
-              }
-            },
-            [
-              txt(
-                h,
-                truncateVisual(k.comment || k.keyPreview || '未命名公钥', 28),
-                13,
-                PALETTE.textPrimary
-              ),
-              txt(
-                h,
-                truncateVisual((k.keyType || 'ssh') + ' · ' + (k.keyPreview || ''), 32),
-                11,
-                PALETTE.textDim,
-                { marginTop: '2px' }
-              )
-            ]
-          )
-        );
-
-  const rightCard = card(
-    h,
-    [
-      h(
-        'div',
-        {
-          style: {
-            width: '268px',
-            flexDirection: 'row',
-            alignItems: 'center',
-            justifyContent: 'space-between'
-          }
-        },
-        [
-          txt(h, '免密公钥', 16, PALETTE.textPrimary),
-          badge(
-            h,
-            keys.length ? '已授权 ' + keys.length + ' 把' : '密码登录',
-            keys.length ? 'emerald' : 'slate'
-          )
-        ]
-      )
-    ].concat(keyPreviewNodes),
-    { width: '292px', height: '160px' }
-  );
-
-  return h('div', { style: { flexDirection: 'row', width: '756px', height: '160px' } }, [
-    leftCard,
-    rightCard
-  ]);
-}
-
-function renderUsbUnitPanel(h, vm, svc) {
-  const adb = svc.adb;
-  return card(
-    h,
-    [
-      h(
-        'div',
-        {
-          style: {
-            width: '732px',
-            flexDirection: 'row',
-            alignItems: 'center',
-            justifyContent: 'space-between'
-          }
-        },
-        [
-          txt(h, 'USB ADB 调试通道 (ydopen-adbd)', 17, PALETTE.textPrimary),
-          h('div', { style: { flexDirection: 'row', alignItems: 'center' } }, [
-            badge(h, adb.shortLabel, adb.tone, { marginRight: '6px' }),
-            badge(h, 'RSA 公钥 ' + adb.adbKeysCount + ' 把', 'sky')
-          ])
-        ]
-      ),
-      h(
-        'div',
-        {
-          style: {
-            width: '732px',
-            height: '48px',
-            marginTop: '7px',
-            borderRadius: '6px',
-            backgroundColor: PALETTE.bgCardInset,
-            borderWidth: '1px',
-            borderColor: '#1e273a',
-            paddingLeft: '11px',
-            paddingRight: '11px',
-            justifyContent: 'center'
-          }
-        },
-        [
-          txt(
-            h,
-            '连接：' + (adb.usbAttached ? '已插电脑数据线' : '当前未插 USB 主机') +
-              ' · 自启：' + (adb.enabled ? '开机自动重配 mtp_adb' : '已关闭（开机仅 MTP）'),
-            12,
-            adb.usbAttached ? '#86efac' : PALETTE.textSecondary
-          ),
-          txt(
-            h,
-            '认证：仅放行已写入 adb_keys 的 RSA-2048 主机公钥（由内核 ConfigFS 切换，不干扰 sshd）',
-            12,
-            PALETTE.textMuted,
-            { marginTop: '3px' }
-          )
-        ]
-      ),
-      h(
-        'div',
-        { style: { flexDirection: 'row', alignItems: 'center', marginTop: '10px' } },
-        [
-          btn(
-            h,
-            adb.active ? '停止 ADB' : '启动 ADB',
-            () => vm.runUsbAction(adb.active ? 'action=adb_stop' : 'action=adb_start'),
-            {
-              variant: adb.active ? 'secondary' : 'emerald',
-              width: 170,
-              height: 36,
-              marginRight: 12,
-              fontSize: 13,
-              disabled: vm.busy
-            }
-          ),
-          btn(
-            h,
-            adb.enabled ? '开机自启：已开启' : '开机自启：已关闭',
-            () =>
-              vm.runUsbAction(
-                adb.enabled ? 'action=adb_service_disable' : 'action=adb_service_enable'
-              ),
-            {
-              variant: adb.enabled ? 'primary' : 'secondary',
-              width: 210,
-              height: 36,
-              fontSize: 13,
-              disabled: vm.busy
-            }
-          )
-        ]
-      )
-    ],
-    { width: '756px', height: '160px' }
-  );
-}
-
-function renderGuardUnitPanel(h, vm, svc) {
-  const guard = svc.guard;
-
-  return card(
-    h,
-    [
-      h(
-        'div',
-        {
-          style: {
-            width: '732px',
-            flexDirection: 'row',
-            alignItems: 'center',
-            justifyContent: 'space-between'
-          }
-        },
-        [
-          txt(h, '自制应用防清退保护 (appWhitelistGuard)', 17, PALETTE.textPrimary),
-          h('div', { style: { flexDirection: 'row', alignItems: 'center' } }, [
-            badge(
-              h,
-              guard.active ? '保护生效中' : '已暂停',
-              guard.tone,
-              { marginRight: '6px' }
-            ),
-            badge(h, guard.enabled ? '自启:开' : '自启:关', guard.enabled ? 'sky' : 'slate')
-          ])
-        ]
-      ),
-      h(
-        'div',
-        {
-          style: {
-            width: '732px',
-            height: '48px',
-            marginTop: '7px',
-            borderRadius: '6px',
-            backgroundColor: PALETTE.bgCardInset,
-            borderWidth: '1px',
-            borderColor: '#1e273a',
-            paddingLeft: '11px',
-            paddingRight: '11px',
-            justifyContent: 'center'
-          }
-        },
-        [
-          txt(
-            h,
-            '豁免标记：/userdata/.disable_app_whitelist_clean（' +
-              (guard.flagPresent ? '磁盘文件已存在' : '当前未写入') +
-              '）',
-            12,
-            guard.flagPresent ? '#86efac' : PALETTE.textSecondary
-          ),
-          txt(
-            h,
-            '拦截效果：阻止原厂桌面联网拉取云端白名单静默卸载自制 .amr 小程序',
-            12,
-            PALETTE.textMuted,
-            { marginTop: '3px' }
-          )
-        ]
-      ),
-      txt(
-        h,
-        '开启系统服务后，Agent 开机及每 2 秒自动巡检对账该豁免标记文件。',
-        12,
-        PALETTE.textDim,
-        { marginTop: '5px' }
-      ),
-      h(
-        'div',
-        { style: { flexDirection: 'row', alignItems: 'center', marginTop: '7px' } },
-        [
-          btn(
-            h,
-            guard.active ? '暂停当前保护' : '立即开启保护',
-            () => vm.runAppGuardAction(guard.active ? 'action=stop' : 'action=start'),
-            {
-              variant: guard.active ? 'secondary' : 'emerald',
-              width: 164,
-              height: 34,
-              marginRight: 10,
-              fontSize: 13,
-              disabled: vm.busy || !guard.supported
-            }
-          ),
-          btn(
-            h,
-            guard.enabled ? '开机自启守护：开' : '开机自启守护：关',
-            () => vm.runAppGuardAction(guard.enabled ? 'action=disable' : 'action=enable'),
-            {
-              variant: guard.enabled ? 'primary' : 'secondary',
-              width: 196,
-              height: 34,
-              marginRight: 10,
-              fontSize: 13,
-              disabled: vm.busy || !guard.supported
-            }
-          ),
-          btn(
-            h,
-            '查看已装应用 ›',
-            () => vm.selectTab('应用管理'),
-            {
-              variant: 'ghost',
-              width: 146,
-              height: 34,
-              fontSize: 13
-            }
-          )
-        ]
-      )
-    ],
-    { width: '756px', height: '160px' }
   );
 }
 
 export function renderServicesTab(h, vm) {
-  const svc = deriveServiceSummary(vm.ssh, vm.usb, vm.appGuard);
-  const unit = vm.serviceUnit || 'ssh';
-  const usbTone =
-    svc.adb.active && svc.adb.running
-      ? 'emerald'
-      : svc.adb.active
-        ? 'sky'
-        : 'slate';
-  const usbShort =
-    svc.adb.shortLabel + ' · ' + svc.adb.adbKeysCount + '钥';
-
-  const subBar = h(
-    'div',
+  const services = Array.isArray(vm.services) ? vm.services : [];
+  return h(
+    'scroller',
     {
-      style: {
-        width: '756px',
-        height: '32px',
-        marginBottom: '8px',
-        flexDirection: 'row',
-        alignItems: 'center'
-      }
+      key: 'services-scroller',
+      attrs: { 'scroll-direction': 'vertical', 'show-scrollbar': true },
+      style: { width: '756px', height: '200px' }
     },
-    [
-      renderServiceSubTabButton(
-        h,
-        unit === 'ssh',
-        'OpenSSH',
-        svc.ssh.shortLabel,
-        svc.ssh.tone,
-        244,
-        12,
-        () => vm.setServiceUnit('ssh')
-      ),
-      renderServiceSubTabButton(
-        h,
-        unit === 'usb',
-        'USB / ADB',
-        usbShort,
-        usbTone,
-        244,
-        12,
-        () => vm.setServiceUnit('usb')
-      ),
-      renderServiceSubTabButton(
-        h,
-        unit === 'guard',
-        '应用防清退',
-        svc.guard.shortLabel,
-        svc.guard.tone,
-        244,
-        0,
-        () => vm.setServiceUnit('guard')
-      )
-    ]
+    services.map((service) => renderServiceRow(h, vm, service))
   );
-
-  let detailPanel;
-  if (unit === 'usb') {
-    detailPanel = renderUsbUnitPanel(h, vm, svc);
-  } else if (unit === 'guard') {
-    detailPanel = renderGuardUnitPanel(h, vm, svc);
-  } else {
-    detailPanel = renderSshUnitPanel(h, vm, svc);
-  }
-
-  return h('div', { style: { flexDirection: 'column', width: '756px', height: '200px' } }, [
-    subBar,
-    detailPanel
-  ]);
 }

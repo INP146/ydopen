@@ -54,7 +54,7 @@
    - **与 SSH 公钥管理保持对称**：SSH 是给用户自己的外部终端用的，因此「连接与授权」提供可选扫描本机 `~/.ssh/*.pub` 一键注入；同理，若用户还想在系统终端用自己另装的外部 `adb` 连词典笔，也可在「连接与授权」提供**可选扫描并导入 `~/.android/adbkey.pub`**（或手动粘贴公钥）到 `/userdisk/ydopen/config/adb/adb_keys`，但不作为 YDOpen 正常运行的前置依赖；
    - 已授权电脑插线即可无缝免密使用 `adb shell` / `adb push` / `adb forward`，未授权电脑会被 `adbd` 拒绝（`unauthorized`）。
 2. **与现有 `services.json` 开关的关系**：
-   - `usbAdb` 开关控制是否将 ConfigFS 切换为 `mtp_adb` 并拉起 `ydopen-adbd`（始终执行 RSA-2048 公钥认证）；关闭时彻底不运行 `ydopen-adbd`，切回纯 `mtp`。
+   - `usb-adb` 服务控制是否将 ConfigFS 切换为 `mtp_adb` 并拉起 `ydopen-adbd`（始终执行 RSA-2048 公钥认证）；停止时彻底不运行 `ydopen-adbd`，切回纯 `mtp`。
 3. **句柄与进程组隔离**：
    - `ydopen-agent` 拉起 `ydopen-adbd` 必须复用 `CommandDaemonExt`（对 `fd >= 3` 设置 `FD_CLOEXEC`），确保 `ydopen-adbd` 绝不继承 `127.0.0.1:19461` 监听套接字，也不受 `ydopen-agent` 热更新重启牵连。
 

@@ -1,6 +1,5 @@
 /* On-device App Launcher & Whitelist Guard tab + Device Logs tail viewer tab. */
 import {
-  deriveServiceSummary,
   formatBytesCompact,
   parseLogTailLines,
   sortAndFilterApps,
@@ -12,7 +11,8 @@ export function renderAppsTab(h, vm) {
   const allApps = Array.isArray(vm.apps) ? vm.apps : [];
   const userApps = sortAndFilterApps(allApps, 'user');
   const visibleApps = vm.appsFilter === 'all' ? sortAndFilterApps(allApps, 'all') : userApps;
-  const guard = deriveServiceSummary(vm.ssh, vm.usb, vm.appGuard).guard;
+  const guard = (vm.services || []).filter((service) => service.id === 'app-guard')[0];
+  const guardOn = Boolean(guard && guard.state === 'running');
 
   const toolbar = h(
     'div',
@@ -51,13 +51,13 @@ export function renderAppsTab(h, vm) {
           }
         )
       ]),
-      guard.supported
+      guard
         ? btn(
             h,
-            '防清退：' + (guard.active ? '生效中 ›' : '未开启 ›'),
-            () => vm.openServiceUnit('guard'),
+            '防清退：' + (guardOn ? '生效中 ›' : '未生效 ›'),
+            () => vm.selectTab('系统服务'),
             {
-              variant: guard.active ? 'emerald' : 'amber',
+              variant: guardOn ? 'emerald' : 'amber',
               width: 146,
               height: 30,
               fontSize: 13

@@ -1,6 +1,10 @@
 import { Check, Copy, KeyRound, Plus, RefreshCw, Terminal, TerminalSquare, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
-import type { LocalSshPublicKey, SshAuthorizedKeyEntry } from '../../../shared/ipc.js';
+import {
+  SERVICE_SSH,
+  type LocalSshPublicKey,
+  type SshAuthorizedKeyEntry,
+} from '../../../shared/ipc.js';
 import { desktopApi } from '../../api.js';
 import { Badge } from '../../components/ui/badge.js';
 import { Button } from '../../components/ui/button.js';
@@ -20,6 +24,7 @@ import {
   maskSshKeyPreview,
 } from '../../lib/privacy.js';
 import { usePrivacy } from '../../lib/privacyContext.js';
+import { findService } from '../services/serviceModel.js';
 import type { AccessModuleProps } from './types.js';
 
 export function SshAccessCard({
@@ -35,10 +40,12 @@ export function SshAccessCard({
   const [copiedSsh, setCopiedSsh] = useState<boolean>(false);
   const { privacyMode } = usePrivacy();
 
+  const access = snapshot.agent.access?.ssh ?? null;
+  const sshRunning = findService(snapshot, SERVICE_SSH)?.state === 'running';
   const hasControl = Boolean(snapshot.agent.reachable || snapshot.root.authenticated);
-  const wifiIps = snapshot.agent.ssh?.wifiIps ?? [];
+  const wifiIps = access?.wifiIps ?? [];
   const primaryIp = wifiIps[0] ?? null;
-  const sshPort = snapshot.agent.ssh?.port ?? 22;
+  const sshPort = access?.port ?? 22;
   const primarySshCmd = primaryIp
     ? sshPort === 22
       ? `ssh root@${primaryIp}`
@@ -59,7 +66,7 @@ export function SshAccessCard({
   useEffect(() => {
     void loadSshKeys();
     // 切换设备，或在上方无线配对写入隧道公钥后，重新读取设备上的公钥。
-  }, [loadSshKeys, snapshot.connection.serial, snapshot.agent.ssh?.authorizedKeysCount]);
+  }, [loadSshKeys, snapshot.connection.serial, access?.authorizedKeysCount]);
 
   const authorizedKeyIds = new Set(deviceKeys.map((k) => k.keyId));
 
@@ -80,7 +87,7 @@ export function SshAccessCard({
       </CardHeader>
 
       <CardContent className="flex flex-col gap-4 pt-4">
-        {snapshot.agent.reachable && snapshot.agent.ssh ? (
+        {access ? (
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/80 bg-muted/40 p-3.5">
             <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
               <div className="flex flex-col gap-0.5">
@@ -119,9 +126,9 @@ export function SshAccessCard({
                   Ed25519 主机指纹
                 </span>
                 <span className="max-w-xs truncate font-mono text-xs text-foreground/85">
-                  {snapshot.agent.ssh.hostKeyFingerprint
+                  {access.hostKeyFingerprint
                     ? maskFingerprint(
-                        snapshot.agent.ssh.hostKeyFingerprint,
+                        access.hostKeyFingerprint,
                         privacyMode,
                       )
                     : '—'}
@@ -129,7 +136,7 @@ export function SshAccessCard({
               </div>
             </div>
 
-            {primaryIp && snapshot.agent.ssh.running && (
+            {primaryIp && sshRunning && (
               <Button
                 type="button"
                 size="sm"

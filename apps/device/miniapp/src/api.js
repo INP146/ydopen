@@ -35,32 +35,22 @@ export async function agentRequest(method, pathAndQuery, timeoutMs = 5000) {
 export async function fetchCoreSnapshot() {
   const health = await agentRequest('GET', '/health', 3500);
   const sys = await agentRequest('GET', '/system/status', 5000);
-  const ssh = await agentRequest('GET', '/services/ssh', 3500);
-  const usb = await agentRequest('GET', '/services/usb', 3500);
-  let appGuard = null;
-  try {
-    appGuard = await agentRequest('GET', '/services/miniapp-guard', 3000);
-  } catch (_e) {
-    appGuard = null;
-  }
-  return { health, sys, ssh, usb, appGuard };
+  const services = await agentRequest('GET', '/services', 3500);
+  const access = await agentRequest('GET', '/auth', 3500);
+  return {
+    health,
+    sys,
+    services: Array.isArray(services && services.services) ? services.services : [],
+    access
+  };
 }
 
-export async function fetchSshKeys() {
-  const res = await agentRequest('GET', '/services/ssh/keys', 3500);
-  return Array.isArray(res && res.keys) ? res.keys : [];
-}
-
-export function postSshAction(action) {
-  return agentRequest('POST', '/services/ssh?action=' + encodeURIComponent(action));
-}
-
-export function postUsbAction(action) {
-  return agentRequest('POST', '/services/usb?action=' + encodeURIComponent(action));
-}
-
-export function postAppGuardAction(action) {
-  return agentRequest('POST', '/services/miniapp-guard?action=' + encodeURIComponent(action));
+export function postServiceAction(id, action) {
+  return agentRequest(
+    'POST',
+    '/services/' + encodeURIComponent(id) + '/action?action=' + encodeURIComponent(action),
+    12000
+  );
 }
 
 export function triggerDeviceReboot() {

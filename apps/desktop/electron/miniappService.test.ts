@@ -4,8 +4,8 @@ import {
   APP_WHITELIST_CLEAN_DISABLE_FLAG_PATH,
   YDOPEN_MINIAPP_ID,
   assertMiniappCliSuccess,
-  probeMiniappGuardViaAdb,
-  setMiniappGuardViaAdb,
+  probeAppGuardViaAdb,
+  setAppGuardViaAdb,
 } from './miniappService.js';
 
 describe('miniappService', () => {
@@ -44,28 +44,28 @@ describe('miniappService', () => {
       },
     } as unknown as AdbClient;
 
-    const initial = await probeMiniappGuardViaAdb(fakeAdb, 'SYNTHETIC0000001');
-    expect(initial).toEqual({
+    const initial = await probeAppGuardViaAdb(fakeAdb, 'SYNTHETIC0000001');
+    expect(initial).toMatchObject({
+      id: 'app-guard',
       enabled: false,
       active: false,
-      flagPresent: false,
-      lastError: null,
+      state: 'stopped',
     });
 
-    const enabled = await setMiniappGuardViaAdb(fakeAdb, 'SYNTHETIC0000001', true);
-    expect(enabled).toEqual({
+    const enabled = await setAppGuardViaAdb(fakeAdb, 'SYNTHETIC0000001', true);
+    expect(enabled).toMatchObject({
+      id: 'app-guard',
       enabled: true,
       active: true,
-      flagPresent: true,
-      lastError: null,
+      state: 'running',
     });
 
-    const disabled = await setMiniappGuardViaAdb(fakeAdb, 'SYNTHETIC0000001', false);
-    expect(disabled).toEqual({
+    const disabled = await setAppGuardViaAdb(fakeAdb, 'SYNTHETIC0000001', false);
+    expect(disabled).toMatchObject({
+      id: 'app-guard',
       enabled: false,
       active: false,
-      flagPresent: false,
-      lastError: null,
+      state: 'stopped',
     });
     expect(executedCommands.length).toBeGreaterThanOrEqual(5);
   });

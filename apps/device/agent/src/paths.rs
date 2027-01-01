@@ -28,16 +28,12 @@ pub const YDOPEN_INIT_SCRIPT_PATH: &str = "/etc/init.d/S98ydopen-agent";
 pub const PERSISTENT_SERVICES_FILE: &str = "/userdisk/ydopen/config/services.json";
 
 pub const SSH_CONFIG_DIR: &str = "/userdisk/ydopen/config/ssh";
-pub const LEGACY_SSH_AUTOSTART_FILE: &str = "/userdisk/ydopen/config/ssh/autostart";
 pub const SSH_RUNTIME_FALLBACK_CONFIG_PATH: &str = "/run/ydopen/sshd_config.fallback";
 pub const SSH_LEGACY_RO_FALLBACK_CONFIG_PATH: &str = "/etc/ydopen/sshd_config.fallback";
 
 pub const ADB_CONFIG_DIR: &str = "/userdisk/ydopen/config/adb";
 pub const ADB_AUTHORIZED_KEYS_FILE: &str = "/userdisk/ydopen/config/adb/adb_keys";
 pub const ROOTFS_FALLBACK_ADB_KEYS_FILE: &str = "/etc/ydopen/adb_keys";
-
-pub const USB_CONFIG_DIR: &str = "/userdisk/ydopen/config/usb";
-pub const LEGACY_ADB_AUTOSTART_FILE: &str = "/userdisk/ydopen/config/usb/adb_autostart";
 
 pub const LOGS_DIR: &str = "/userdisk/ydopen/logs";
 pub const APPLOG_DIR: &str = "/userdata/applog";

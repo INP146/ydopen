@@ -124,6 +124,25 @@ fn wait_timeout(child: &mut Child, timeout: Duration) -> io::Result<ExitStatus> 
     }
 }
 
+/// Field 22 of `/proc/<pid>/stat`, in clock ticks since boot. `comm` may contain spaces and `)`.
+fn parse_start_ticks(stat: &str) -> Option<u64> {
+    let after_comm = &stat[stat.rfind(')')? + 1..];
+    after_comm.split_whitespace().nth(19)?.parse().ok()
+}
+
+/// How long a process has been running, or None if it is gone.
+pub fn process_uptime_sec(pid: u32) -> Option<u64> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let uptime = std::fs::read_to_string("/proc/uptime").ok()?;
+    let boot_sec: f64 = uptime.split_whitespace().next()?.parse().ok()?;
+    let ticks_per_sec = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
+    if ticks_per_sec <= 0 {
+        return None;
+    }
+    let started_sec = parse_start_ticks(&stat)? as f64 / ticks_per_sec as f64;
+    Some((boot_sec - started_sec).max(0.0) as u64)
+}
+
 struct PipeReader {
     buf: Arc<Mutex<Vec<u8>>>,
     handle: Option<JoinHandle<()>>,
@@ -242,5 +261,13 @@ mod tests {
             );
             thread::sleep(Duration::from_millis(20));
         }
+    }
+
+    #[test]
+    fn reads_start_time_after_a_hostile_process_name() {
+        let stat = "42 (a) b (c) S 1 42 42 0 -1 4194560 1 2 3 4 5 6 7 8 20 0 1 0 98765 1000 2";
+        assert_eq!(parse_start_ticks(stat), Some(98765));
+        assert_eq!(parse_start_ticks("42 (x) S 1"), None);
+        assert_eq!(parse_start_ticks(""), None);
     }
 }

@@ -30,13 +30,11 @@ import type {
   FlashInactiveSlotRequest,
   HardPersistenceOptions,
   HistoryWordEntry,
-  MiniappGuardControlAction,
   PhotoAlbumSourceId,
   ReciterWordItem,
   ScreenInputRequest,
   SimulatorWindowBounds,
-  SshControlAction,
-  UsbControlRequest,
+  ServiceAction,
   WordbookDatasetTab,
   WordbookEntry,
   WordbookExportFormat,
@@ -565,10 +563,8 @@ function registerIpcHandlers(): void {
     return { updated: true, snapshot };
   });
 
-  ipcMain.handle(
-    'ydopen:controlSsh',
-    (_ev, action: SshControlAction, enabled?: boolean) =>
-      backend.controlSsh(action, enabled),
+  ipcMain.handle('ydopen:controlService', (_ev, id: string, action: ServiceAction) =>
+    backend.controlService(id, action),
   );
   ipcMain.handle('ydopen:listLocalSshPublicKeys', () => backend.listLocalSshPublicKeys());
   ipcMain.handle('ydopen:listDeviceSshKeys', () => backend.listDeviceSshKeys());
@@ -582,9 +578,6 @@ function registerIpcHandlers(): void {
     backend.openSshTerminal(host, port),
   );
 
-  ipcMain.handle('ydopen:controlUsb', (_ev, req: UsbControlRequest) =>
-    backend.controlUsb(req),
-  );
   ipcMain.handle('ydopen:listLocalAdbPublicKeys', () => backend.listLocalAdbPublicKeys());
   ipcMain.handle('ydopen:listDeviceAdbKeys', () => backend.listDeviceAdbKeys());
   ipcMain.handle('ydopen:addDeviceAdbKey', (_ev, publicKey: string) =>
@@ -592,10 +585,6 @@ function registerIpcHandlers(): void {
   );
   ipcMain.handle('ydopen:removeDeviceAdbKey', (_ev, publicKey: string) =>
     backend.removeDeviceAdbKey(publicKey),
-  );
-  ipcMain.handle(
-    'ydopen:controlMiniappGuard',
-    (_ev, action: MiniappGuardControlAction) => backend.controlMiniappGuard(action),
   );
 
   ipcMain.handle('ydopen:listInstalledApps', () => backend.listInstalledApps());

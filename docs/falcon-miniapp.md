@@ -91,11 +91,11 @@ export default MainPage;
 # 正式构建：自动下载校验 QuickJS 2020-07-05、编译主机工具并打包确定性 .amr（带字节码 inspect 往返校验）
 npm run build:miniapp
 
-# 通过无头 CLI 安装 / 卸载配套 miniapp，或查询 / 开关自制应用防清退保护（需已激活 source scripts/dev-env.sh）
+# 通过无头 CLI 安装 / 卸载配套 miniapp，或查看与控制系统服务（需已激活 source scripts/dev-env.sh）
 npm run ydopen -- install-miniapp
 npm run ydopen -- uninstall-miniapp
-npm run ydopen -- miniapp-guard status
-npm run ydopen -- miniapp-guard enable
+npm run ydopen -- services
+npm run ydopen -- service app-guard start
 
 # 任意本地 miniapp 源码目录一键编译 .amr 并推送词典笔亮屏调试（桌面端「应用管理 → 开发者快编直推」同源接口）
 npm run ydopen -- dev-build-miniapp ./my-falcon-app
@@ -118,7 +118,7 @@ miniapp_cli start 8009000000000002 index                         # 成功返回 
 
 | 现象 | 原因与处理 |
 | --- | --- |
-| 自制应用联网后被静默卸载 | 原厂桌面（`8080222437664451`）内置 `[AppWhitelistCleaner]`（`cleanUnofficialApps`），联网加载桌面时会请求 `api-overmind.youdao.com/.../appWhitelist` 并调用 `pm.removePackage` 删除所有 `flag` 无系统位（`miniapp_cli install` 装入的应用为 `flag: 16384`）且不在云端白名单内的应用；该逻辑入口会检查原厂预留的 `/userdata/.disable_app_whitelist_clean`，Ydopen 通过 `appWhitelistGuard` 系统服务默认维护该标记文件拦截自动清退（可在桌面端与笔端配套面板的「系统服务」模块随时开关） |
+| 自制应用联网后被静默卸载 | 原厂桌面（`8080222437664451`）内置 `[AppWhitelistCleaner]`（`cleanUnofficialApps`），联网加载桌面时会请求 `api-overmind.youdao.com/.../appWhitelist` 并调用 `pm.removePackage` 删除所有 `flag` 无系统位（`miniapp_cli install` 装入的应用为 `flag: 16384`）且不在云端白名单内的应用；该逻辑入口会检查原厂预留的 `/userdata/.disable_app_whitelist_clean`，Ydopen 通过 `app-guard` 系统服务默认维护该标记文件拦截自动清退（可在桌面端与笔端配套面板的「系统服务」模块随时开关） |
 | `miniapp_cli start` 后黑屏 | 页面名**直接传 `index`**，不要按帮助文案传 `--index` |
 | 扫描已装应用漏检 | 宿主装包可能落在 `pkg/<appid>/a/` 或 `b/` 子目录下，扫描 `manifest.json` 时 `a/` 和 `b/` 都要检查 |
 | 截图全黑 | 设备息屏时截取会全黑，需先亮屏再截图 |

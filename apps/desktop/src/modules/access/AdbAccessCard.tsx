@@ -67,7 +67,7 @@ export function AdbAccessCard({
       </CardHeader>
 
       <CardContent className="pt-4">
-        {snapshot.agent.reachable && snapshot.agent.usb ? (
+        {snapshot.agent.access ? (
           <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
             <div className="flex flex-col gap-2 rounded-xl border border-border/80 bg-muted/35 p-3.5">
               <div className="flex items-center justify-between gap-2">

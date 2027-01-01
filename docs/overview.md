@@ -136,7 +136,7 @@
 | --- | --- | --- |
 | `/etc/init.d/S98ydopen-agent`、`/usr/bin/ydopen-agent`、`/usr/bin/ydopen-adbd`、`/etc/ydopen-release` | 烘入派生只读系统槽的极简开机跳板、只读保底 Agent、只读保底 `ydopen-adbd` 与配方元数据（及可选 `runOtaMgr.orig`） | 保留（随该系统槽固化） |
 | `/userdisk/ydopen/` | 可热更 `bin/ydopen-agent`、服务与 SSH 配置（`config/`）、受管日志（`logs/`）及刷机/装包暂存目录（`stage/`） | 保留 |
-| `/userdata/.disable_app_whitelist_clean` | 原厂桌面预留的自制应用防清退豁免标记，由 `appWhitelistGuard` 服务按开关状态创建或移除 | 保留 |
+| `/userdata/.disable_app_whitelist_clean` | 原厂桌面预留的自制应用防清退豁免标记，由 `app-guard` 服务按开关状态创建或移除 | 保留 |
 | `/run/ydopen/` | 运行期期望状态（`services-runtime.json`）、PID、保底内存 `sshd_config` 等 | 消失（开机重建） |
 | `/userdisk/secondary/miniapp/data/mini_app/pkg/<appid>/` | 调用 `miniapp_cli install` 安装配套或自制 `.amr` 应用时由宿主安装器写入 | 保留（可卸载） |
 

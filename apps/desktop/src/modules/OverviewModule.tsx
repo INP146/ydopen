@@ -9,13 +9,13 @@ import {
   Cpu,
   Download,
   HardDrive,
-  KeyRound,
   Layers,
   Lock,
   Monitor,
   Play,
   RefreshCw,
   RotateCcw,
+  Server,
   Settings2,
   Shield,
   ShieldAlert,
@@ -30,6 +30,7 @@ import {
 } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import {
+  SERVICE_SSH,
   YDOPEN_BUNDLED_AGENT_VERSION,
   YDOPEN_PROTOCOL_EPOCH,
   isAbActiveSlotConfirmed,
@@ -70,6 +71,7 @@ import { maskIp, maskSerial, maskSshCommand } from '../lib/privacy.js';
 import { usePrivacy } from '../lib/privacyContext.js';
 import { cn } from '../lib/utils.js';
 import { formatUptime, type ToolboxModuleKey } from '../navigation.js';
+import { describeState, findService } from './services/serviceModel.js';
 
 export interface OverviewModuleProps {
   snapshot: AppSnapshot;
@@ -208,9 +210,10 @@ export function OverviewModule({
     ? wirelessDevices.find((d) => d.id === snapshot.connection.serial) ?? null
     : null;
   const hasControl = Boolean(snapshot.agent.reachable || snapshot.root.authenticated);
-  const wifiIps = snapshot.agent.ssh?.wifiIps ?? [];
+  const wifiIps = snapshot.agent.access?.ssh.wifiIps ?? [];
   const primaryIp = wifiIps[0] ?? null;
-  const sshPort = snapshot.agent.ssh?.port ?? 22;
+  const sshPort = snapshot.agent.access?.ssh.port ?? 22;
+  const sshRunning = findService(snapshot, SERVICE_SSH)?.state === 'running';
   const sshCmd = primaryIp
     ? sshPort === 22
       ? `ssh root@${primaryIp}`
@@ -817,7 +820,7 @@ export function OverviewModule({
                       disabled={
                         Boolean(busyLabel) ||
                         !primaryIp ||
-                        !snapshot.agent.ssh?.running
+                        !sshRunning
                       }
                       onClick={() => {
                         if (!primaryIp) return;
@@ -832,7 +835,7 @@ export function OverviewModule({
                   </span>
                 </TooltipTrigger>
                 <TooltipContent>
-                  {primaryIp && snapshot.agent.ssh?.running
+                  {primaryIp && sshRunning
                     ? `在本机默认终端拉起 ${maskSshCommand(sshCmd ?? '', privacyMode)}`
                     : '需词典笔已连接 Wi-Fi 且 OpenSSH 服务正在运行'}
                 </TooltipContent>
@@ -1213,61 +1216,21 @@ export function OverviewModule({
               </span>
             </div>
 
-            <div className="flex items-center justify-between gap-3 py-2.5 text-xs">
-              <span className="flex items-center gap-2 text-muted-foreground">
-                <KeyRound className="size-3.5 text-muted-foreground/80" />
-                OpenSSH 服务
-              </span>
-              <span className="font-mono text-foreground">
-                {snapshot.agent.ssh
-                  ? `${
-                      snapshot.agent.ssh.active
-                        ? snapshot.agent.ssh.running
-                          ? `Port ${snapshot.agent.ssh.port}`
-                          : '守护拉起中'
-                        : snapshot.agent.ssh.enabled
-                          ? '临时停止 (开机自启)'
-                          : '已停止'
-                    } · ${snapshot.agent.ssh.authorizedKeysCount ?? 0} 把免密公钥`
-                  : '—'}
-              </span>
-            </div>
-
-            <div className="flex items-center justify-between gap-3 py-2.5 text-xs">
-              <span className="flex items-center gap-2 text-muted-foreground">
-                <Usb className="size-3.5 text-muted-foreground/80" />
-                USB ADB 系统服务
-              </span>
-              <span className="font-mono text-foreground">
-                {snapshot.agent.usb
-                  ? snapshot.agent.usb.adbEnabled
-                    ? snapshot.agent.usb.adbActive
-                      ? '常驻守护（免连点 15 次）'
-                      : '已临时停用（下次开机自启）'
-                    : snapshot.agent.usb.adbActive
-                      ? '当前手动开启（开机不自启）'
-                      : '已关闭'
-                  : '—'}
-              </span>
-            </div>
-
-            <div className="flex items-center justify-between gap-3 py-2.5 text-xs">
-              <span className="flex items-center gap-2 text-muted-foreground">
-                <ShieldCheck className="size-3.5 text-muted-foreground/80" />
-                自制应用防清退
-              </span>
-              <span className="font-mono text-foreground">
-                {snapshot.agent.miniappGuard
-                  ? snapshot.agent.miniappGuard.active
-                    ? snapshot.agent.reachable && snapshot.agent.miniappGuard.enabled
-                      ? '保护生效（持续守护）'
-                      : '保护生效'
-                    : snapshot.agent.reachable && snapshot.agent.miniappGuard.enabled
-                      ? '已临时暂停（下次开机自启）'
-                      : '已关闭'
-                  : '—'}
-              </span>
-            </div>
+            {snapshot.agent.services.map((service) => (
+              <div
+                key={service.id}
+                className="flex items-center justify-between gap-3 py-2.5 text-xs"
+              >
+                <span className="flex items-center gap-2 text-muted-foreground">
+                  <Server className="size-3.5 text-muted-foreground/80" />
+                  {service.name}
+                </span>
+                <span className="font-mono text-foreground">
+                  {describeState(service.state).label}
+                  {snapshot.agent.reachable && (service.enabled ? ' · 开机自启' : ' · 不自启')}
+                </span>
+              </div>
+            ))}
 
             <div className="flex items-center justify-between gap-3 py-2.5 text-xs">
               <span className="flex items-center gap-2 text-muted-foreground">
