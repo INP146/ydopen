@@ -783,6 +783,16 @@ function registerIpcHandlers(): void {
       backend.chmodDevicePath(targetPath, modeOctal, fullFs, recursive),
   );
   ipcMain.handle(
+    'ydopen:compressDevicePaths',
+    (_ev, paths: string[], archivePath: string, fullFs?: boolean) =>
+      backend.compressDevicePaths(paths, archivePath, fullFs),
+  );
+  ipcMain.handle(
+    'ydopen:extractDeviceArchive',
+    (_ev, archivePath: string, destDir: string, fullFs?: boolean) =>
+      backend.extractDeviceArchive(archivePath, destDir, fullFs),
+  );
+  ipcMain.handle(
     'ydopen:readDeviceTextFile',
     (_ev, remotePath: string, fullFs?: boolean) =>
       backend.readDeviceTextFile(remotePath, fullFs),
@@ -834,6 +844,43 @@ function registerIpcHandlers(): void {
         return null;
       }
       return backend.downloadDevicePathToLocal(remotePath, saved.filePath, kind, fullFs);
+    },
+  );
+  ipcMain.handle(
+    'ydopen:exportDevicePathsToFolder',
+    async (
+      _ev,
+      items: Array<{ path: string; kind: 'file' | 'dir' }>,
+      fullFs?: boolean,
+    ) => {
+      if (!Array.isArray(items) || items.length === 0) return null;
+      const picked = await dialog.showOpenDialog({
+        title: `选择批量导出 ${items.length} 个项目的本地保存目录`,
+        properties: ['openDirectory', 'createDirectory'],
+      });
+      if (picked.canceled || !picked.filePaths[0]) {
+        return null;
+      }
+      const targetRoot = picked.filePaths[0];
+      let transferredFiles = 0;
+      let totalBytes = 0;
+      for (const item of items) {
+        const baseName = path.posix.basename(item.path) || 'item';
+        const destPath = path.join(targetRoot, baseName);
+        const res = await backend.downloadDevicePathToLocal(
+          item.path,
+          destPath,
+          item.kind,
+          fullFs,
+        );
+        transferredFiles += res.transferredFiles;
+        totalBytes += res.totalBytes;
+      }
+      return {
+        transferredFiles,
+        totalBytes,
+        targetPath: targetRoot,
+      };
     },
   );
 

@@ -720,6 +720,22 @@ export class UsbAgentClient {
     });
   }
 
+  compressPaths(
+    paths: string[],
+    archivePath: string,
+    fullFs = false,
+  ): Promise<{ ok: boolean; path: string; bytesWritten?: number }> {
+    return this.requestJson('POST', '/files/compress', { paths, archivePath, fullFs });
+  }
+
+  extractArchive(
+    archivePath: string,
+    destDir: string,
+    fullFs = false,
+  ): Promise<{ ok: boolean; path: string }> {
+    return this.requestJson('POST', '/files/extract', { archivePath, destDir, fullFs });
+  }
+
   async uploadFileStream(
     localFilePath: string,
     remoteFilePath: string,

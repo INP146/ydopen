@@ -1140,6 +1140,16 @@ export interface YdopenDesktopApi {
     fullFs?: boolean,
     recursive?: boolean,
   ): Promise<void>;
+  compressDevicePaths(
+    paths: string[],
+    archivePath: string,
+    fullFs?: boolean,
+  ): Promise<{ path: string; bytesWritten?: number }>;
+  extractDeviceArchive(
+    archivePath: string,
+    destDir: string,
+    fullFs?: boolean,
+  ): Promise<{ path: string }>;
   readDeviceTextFile(remotePath: string, fullFs?: boolean): Promise<DeviceTextFileContent>;
   writeDeviceTextFile(
     remotePath: string,
@@ -1159,6 +1169,10 @@ export interface YdopenDesktopApi {
   downloadDevicePath(
     remotePath: string,
     kind: DeviceFileKind,
+    fullFs?: boolean,
+  ): Promise<FileTransferResult | null>;
+  exportDevicePathsToFolder(
+    items: Array<{ path: string; kind: 'file' | 'dir' }>,
     fullFs?: boolean,
   ): Promise<FileTransferResult | null>;
   listPhotos(sourceId?: PhotoAlbumSourceId): Promise<PhotoAlbumListing>;

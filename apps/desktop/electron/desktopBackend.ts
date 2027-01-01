@@ -1718,6 +1718,87 @@ export class DesktopBackend {
     }
   }
 
+  async compressDevicePaths(
+    paths: string[],
+    archivePath: string,
+    fullFs = false,
+  ): Promise<{ path: string; bytesWritten?: number }> {
+    if (!Array.isArray(paths) || paths.length === 0) {
+      throw new Error('请至少选择一个文件或目录进行压缩');
+    }
+    const normArchive = normalizeRemoteDevicePath(archivePath, {
+      fullFs,
+      forWrite: true,
+      forDestructive: true,
+    });
+    if (!/\.(tar\.gz|tgz)$/i.test(normArchive)) {
+      throw new Error('输出压缩包名称必须以 .tar.gz 或 .tgz 结尾');
+    }
+    const normSources = paths.map((p) => normalizeRemoteDevicePath(p, { fullFs }));
+    const session = await this.requireAgentSession();
+    try {
+      const res = await session.agentClient.compressPaths(normSources, normArchive, fullFs);
+      return { path: res.path, bytesWritten: res.bytesWritten };
+    } catch (err) {
+      if (session.transport === 'wireless') throw err;
+      const { client, serial } = session;
+      const parentDir = path.posix.dirname(normSources[0]!);
+      if (normSources.some((s) => path.posix.dirname(s) !== parentDir)) {
+        throw new Error('仅支持压缩同一目录下的文件或文件夹');
+      }
+      const names = normSources.map((s) => shellQuotePosix(path.posix.basename(s))).join(' ');
+      await this.withDeviceRootShell(client, serial, async () => {
+        await client.shell(
+          serial,
+          `tar -czf ${shellQuotePosix(normArchive)} -C ${shellQuotePosix(parentDir)} -- ${names}`,
+          120_000,
+        );
+      });
+      return { path: normArchive };
+    }
+  }
+
+  async extractDeviceArchive(
+    archivePath: string,
+    destDir: string,
+    fullFs = false,
+  ): Promise<{ path: string }> {
+    const normArchive = normalizeRemoteDevicePath(archivePath, { fullFs });
+    const normDest = normalizeRemoteDevicePath(destDir, { fullFs, forWrite: true });
+    if (!/\.(tar\.gz|tgz|tar)$/i.test(normArchive)) {
+      throw new Error('仅支持解压 .tar.gz、.tgz 或 .tar 归档文件');
+    }
+    const session = await this.requireAgentSession();
+    try {
+      const res = await session.agentClient.extractArchive(normArchive, normDest, fullFs);
+      return { path: res.path };
+    } catch (err) {
+      if (session.transport === 'wireless') throw err;
+      const { client, serial } = session;
+      const isGz = /\.(tar\.gz|tgz)$/i.test(normArchive);
+      await this.withDeviceRootShell(client, serial, async () => {
+        const listOut = await client.shell(
+          serial,
+          `tar ${isGz ? '-tzf' : '-tf'} ${shellQuotePosix(normArchive)}`,
+          30_000,
+        );
+        for (const line of listOut.split(/\r?\n/)) {
+          const member = line.trim();
+          if (!member) continue;
+          if (member.startsWith('/') || member.split('/').includes('..')) {
+            throw new Error(`安全拦截：压缩包包含非法路径条目 ${member}`);
+          }
+        }
+        await client.shell(
+          serial,
+          `tar ${isGz ? '-xzf' : '-xf'} ${shellQuotePosix(normArchive)} -C ${shellQuotePosix(normDest)}`,
+          120_000,
+        );
+      });
+      return { path: normDest };
+    }
+  }
+
   async uploadLocalPathsToDevice(
     localPaths: string[],
     remoteDestDir: string,

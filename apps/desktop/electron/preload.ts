@@ -121,6 +121,10 @@ const api: YdopenDesktopApi = {
     fullFs?: boolean,
     recursive?: boolean,
   ) => ipcRenderer.invoke('ydopen:chmodDevicePath', targetPath, modeOctal, fullFs, recursive),
+  compressDevicePaths: (paths: string[], archivePath: string, fullFs?: boolean) =>
+    ipcRenderer.invoke('ydopen:compressDevicePaths', paths, archivePath, fullFs),
+  extractDeviceArchive: (archivePath: string, destDir: string, fullFs?: boolean) =>
+    ipcRenderer.invoke('ydopen:extractDeviceArchive', archivePath, destDir, fullFs),
   readDeviceTextFile: (remotePath: string, fullFs?: boolean) =>
     ipcRenderer.invoke('ydopen:readDeviceTextFile', remotePath, fullFs),
   writeDeviceTextFile: (remotePath: string, content: string, fullFs?: boolean) =>
@@ -134,6 +138,10 @@ const api: YdopenDesktopApi = {
   ) => ipcRenderer.invoke('ydopen:pickAndUploadFilesToDevice', remoteDestDir, mode, fullFs),
   downloadDevicePath: (remotePath: string, kind: DeviceFileKind, fullFs?: boolean) =>
     ipcRenderer.invoke('ydopen:downloadDevicePath', remotePath, kind, fullFs),
+  exportDevicePathsToFolder: (
+    items: Array<{ path: string; kind: 'file' | 'dir' }>,
+    fullFs?: boolean,
+  ) => ipcRenderer.invoke('ydopen:exportDevicePathsToFolder', items, fullFs),
   listPhotos: (sourceId?: PhotoAlbumSourceId) =>
     ipcRenderer.invoke('ydopen:listPhotos', sourceId),
   pickAndImportPhotos: (sourceId?: PhotoAlbumSourceId) =>

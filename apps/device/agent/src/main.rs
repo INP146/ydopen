@@ -305,6 +305,24 @@ fn handle_request(mut req: Request, started_at: Instant) {
                 Err(msg) => error_response(400, msg),
             }
         }
+        (&Method::Post, "/files/compress") => {
+            match parse_json_body::<files::CompressPathsRequest>(&mut req) {
+                Ok(body) => match files::compress_entries(body) {
+                    Ok(res) => json_response(200, &res),
+                    Err(msg) => error_response(400, msg),
+                },
+                Err(msg) => error_response(400, msg),
+            }
+        }
+        (&Method::Post, "/files/extract") => {
+            match parse_json_body::<files::ExtractArchiveRequest>(&mut req) {
+                Ok(body) => match files::extract_archive(body) {
+                    Ok(res) => json_response(200, &res),
+                    Err(msg) => error_response(400, msg),
+                },
+                Err(msg) => error_response(400, msg),
+            }
+        }
         _ => error_response(404, format!("Not found: {} {}", method, path)),
     };
 
