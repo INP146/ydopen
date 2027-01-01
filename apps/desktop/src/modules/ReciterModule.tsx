@@ -30,6 +30,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '../components/ui/select.js';
+import { Tooltip, TooltipContent, TooltipTrigger } from '../components/ui/tooltip.js';
 import { Tabs, TabsList, TabsTrigger } from '../components/ui/tabs.js';
 import { cn } from '../lib/utils.js';
 
@@ -168,46 +169,51 @@ export function ReciterModule({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
           <div className="flex items-center overflow-hidden rounded-md border border-border bg-card">
             <button
               type="button"
               disabled={!deviceReady || filteredWords.length === 0 || Boolean(busyLabel)}
               onClick={() => handleExport('csv')}
-              className="inline-flex h-8 cursor-pointer items-center gap-1 px-2.5 text-xs text-foreground hover:bg-accent disabled:cursor-not-allowed disabled:opacity-45"
+              className="inline-flex h-7 cursor-pointer items-center gap-1 px-2.5 text-xs text-foreground hover:bg-accent disabled:cursor-not-allowed disabled:opacity-45"
             >
               <Download className="size-3" />
               CSV
             </button>
-            <span className="h-4 w-px bg-border" />
+            <span className="h-3.5 w-px bg-border" />
             <button
               type="button"
               disabled={!deviceReady || filteredWords.length === 0 || Boolean(busyLabel)}
               onClick={() => handleExport('markdown')}
-              className="inline-flex h-8 cursor-pointer items-center px-2.5 text-xs text-foreground hover:bg-accent disabled:cursor-not-allowed disabled:opacity-45"
+              className="inline-flex h-7 cursor-pointer items-center px-2.5 text-xs text-foreground hover:bg-accent disabled:cursor-not-allowed disabled:opacity-45"
             >
               MD
             </button>
-            <span className="h-4 w-px bg-border" />
+            <span className="h-3.5 w-px bg-border" />
             <button
               type="button"
               disabled={!deviceReady || filteredWords.length === 0 || Boolean(busyLabel)}
               onClick={() => handleExport('anki')}
-              className="inline-flex h-8 cursor-pointer items-center px-2.5 text-xs text-sky-600 hover:bg-accent disabled:cursor-not-allowed disabled:opacity-45 dark:text-sky-300"
+              className="inline-flex h-7 cursor-pointer items-center px-2.5 text-xs text-sky-600 hover:bg-accent disabled:cursor-not-allowed disabled:opacity-45 dark:text-sky-300"
             >
               Anki
             </button>
           </div>
 
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={!deviceReady || loading || Boolean(busyLabel)}
-            onClick={() => void loadData(data?.activeBookKey ?? undefined)}
-          >
-            <RefreshCw className={cn('size-3.5', loading && 'animate-spin')} />
-            刷新
-          </Button>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                disabled={!deviceReady || loading || Boolean(busyLabel)}
+                aria-label="刷新背单词数据"
+                onClick={() => void loadData(data?.activeBookKey ?? undefined)}
+              >
+                <RefreshCw className={cn('size-3.5', loading && 'animate-spin')} />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>刷新</TooltipContent>
+          </Tooltip>
         </div>
       </div>
 

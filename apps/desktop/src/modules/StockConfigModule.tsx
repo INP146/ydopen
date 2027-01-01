@@ -31,6 +31,7 @@ import { Input } from '../components/ui/input.js';
 import { Label } from '../components/ui/label.js';
 import { Switch } from '../components/ui/switch.js';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs.js';
+import { Tooltip, TooltipContent, TooltipTrigger } from '../components/ui/tooltip.js';
 import { maskSsid } from '../lib/privacy.js';
 import { usePrivacy } from '../lib/privacyContext.js';
 import { cn } from '../lib/utils.js';
@@ -198,15 +199,20 @@ export function StockConfigModule({
           </p>
         </div>
 
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={!deviceReady || loading || Boolean(busyLabel)}
-          onClick={() => void loadData()}
-        >
-          <RefreshCw className={cn('size-3.5', loading && 'animate-spin')} />
-          刷新
-        </Button>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              disabled={!deviceReady || loading || Boolean(busyLabel)}
+              aria-label="刷新设备配置"
+              onClick={() => void loadData()}
+            >
+              <RefreshCw className={cn('size-3.5', loading && 'animate-spin')} />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>刷新</TooltipContent>
+        </Tooltip>
       </div>
 
       {!deviceReady ? (
@@ -240,46 +246,49 @@ export function StockConfigModule({
           onValueChange={(v) => setActiveTab(v as ConfigTab)}
           className="gap-4"
         >
-          <TabsList className="h-9">
+          <TabsList>
             <TabsTrigger value="wifi">
               <Wifi className="size-3.5" />
               Wi-Fi 管理
               {data && (
-                <Badge variant="secondary" className="h-4 px-1.5 py-0 text-[10px]">
+                <span className="font-mono text-[10.5px] text-muted-foreground tabular-nums">
                   {data.wifiNetworks.length}
-                </Badge>
+                </span>
               )}
             </TabsTrigger>
             <TabsTrigger value="parent">
               <Shield className="size-3.5" />
               家长管控
               {data && (
-                <Badge variant="secondary" className="h-4 px-1.5 py-0 text-[10px]">
+                <span className="font-mono text-[10.5px] text-muted-foreground tabular-nums">
                   {data.parentControls.length}
-                </Badge>
+                </span>
               )}
             </TabsTrigger>
             <TabsTrigger value="cleanup">
               <Sparkles className="size-3.5" />
               空间清理
               {totalReclaimableBytes > 0 && (
-                <Badge variant="secondary" className="h-4 px-1.5 py-0 text-[10px]">
+                <span className="font-mono text-[10.5px] text-muted-foreground tabular-nums">
                   {formatBytes(totalReclaimableBytes)}
-                </Badge>
+                </span>
               )}
             </TabsTrigger>
           </TabsList>
 
           {/* Tab 1: Wi-Fi 管理 */}
           <TabsContent value="wifi" className="flex flex-col gap-4">
-            <Card>
-              <CardHeader className="pb-3">
-                <CardTitle>添加或更新 Wi-Fi 网络</CardTitle>
-                <CardDescription>
-                  写入 `/userdata/cfg/wpa_supplicant.conf` 并通过 `wpa_cli` 重新加载无线配置
-                </CardDescription>
+            <Card className="overflow-hidden">
+              <CardHeader className="border-b border-border/70 py-3.5">
+                <div>
+                  <CardTitle>添加或更新 Wi-Fi 网络</CardTitle>
+                  <CardDescription>
+                    写入 <code className="font-mono">/userdata/cfg/wpa_supplicant.conf</code> 并通过{' '}
+                    <code className="font-mono">wpa_cli</code> 重新加载无线配置
+                  </CardDescription>
+                </div>
               </CardHeader>
-              <CardContent>
+              <CardContent className="pt-4">
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-[1.4fr_1.4fr_96px_auto] sm:items-end">
                   <div className="flex flex-col gap-1.5">
                     <Label htmlFor="wifi-ssid">Wi-Fi 名称（SSID）*</Label>
@@ -313,6 +322,7 @@ export function StockConfigModule({
                   </div>
                   <Button
                     size="sm"
+                    variant="outline"
                     disabled={!wifiSsid.trim() || Boolean(busyLabel)}
                     onClick={handleAddWifi}
                   >
@@ -324,9 +334,11 @@ export function StockConfigModule({
             </Card>
 
             <Card className="overflow-hidden">
-              <CardHeader className="border-b border-border/70 pb-3">
-                <CardTitle>已保存的 Wi-Fi 列表（{data?.wifiNetworks.length ?? 0} 个）</CardTitle>
-                <CardDescription>密码已脱敏显示，同名 SSID 重新添加将覆盖更新</CardDescription>
+              <CardHeader className="border-b border-border/70 py-3.5">
+                <div>
+                  <CardTitle>已保存的 Wi-Fi 列表（{data?.wifiNetworks.length ?? 0} 个）</CardTitle>
+                  <CardDescription>密码已脱敏显示，同名 SSID 重新添加将覆盖更新</CardDescription>
+                </div>
               </CardHeader>
               <CardContent className="p-0">
                 {(data?.wifiNetworks.length ?? 0) === 0 ? (
@@ -380,16 +392,21 @@ export function StockConfigModule({
                             </Button>
                           </div>
                         ) : (
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            className="h-7 px-2 text-xs text-red-600 hover:bg-red-500/10 hover:text-red-700 dark:text-red-300 dark:hover:bg-red-950/50 dark:hover:text-red-200"
-                            disabled={Boolean(busyLabel)}
-                            onClick={() => setConfirmRemoveWifiIdx(net.index)}
-                          >
-                            <Trash2 className="size-3.5" />
-                            删除
-                          </Button>
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <Button
+                                size="icon-sm"
+                                variant="ghost"
+                                className="text-muted-foreground hover:bg-red-500/10 hover:text-red-600 dark:hover:text-red-400"
+                                disabled={Boolean(busyLabel)}
+                                aria-label={`删除 Wi-Fi ${net.ssid}`}
+                                onClick={() => setConfirmRemoveWifiIdx(net.index)}
+                              >
+                                <Trash2 className="size-3.5" />
+                              </Button>
+                            </TooltipTrigger>
+                            <TooltipContent>删除网络</TooltipContent>
+                          </Tooltip>
                         )}
                       </div>
                     ))}
@@ -402,7 +419,9 @@ export function StockConfigModule({
           {/* Tab 2: 家长管控 */}
           <TabsContent value="parent" className="flex flex-col gap-3">
             <div className="text-xs text-muted-foreground">
-              共 {data?.parentControls.length ?? 0} 个原厂功能管控场景（`/userdisk/database/parentcontrol.db`），点击开关即时写入数据库：
+              共 {data?.parentControls.length ?? 0} 个原厂功能管控场景（
+              <code className="font-mono">/userdisk/database/parentcontrol.db</code>
+              ），点击开关即时写入数据库：
             </div>
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
               {(data?.parentControls ?? []).map((scene) => (
