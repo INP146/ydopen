@@ -80,6 +80,13 @@ fn controls_services_and_keeps_their_state_across_worker_restarts() {
         ("POST", "/services/app-guard/action?action=explode", "", "400"),
         ("GET", "/services/app-guard/other", "", "404"),
         ("GET", "/auth", "", "200"),
+        ("GET", "/services", "Origin: https://evil.example\r\n", "403"),
+        (
+            "POST",
+            "/services/app-guard/action?action=stop",
+            "Origin: null\r\n",
+            "403",
+        ),
     ] {
         let response = agent.request(method, path, headers).unwrap();
         assert!(

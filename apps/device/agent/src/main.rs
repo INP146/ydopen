@@ -16,7 +16,7 @@ mod system;
 mod usb;
 
 use http_util::{
-    binary_response, error_response, json_response, parse_json_body,
+    binary_response, error_response, is_from_web_page, json_response, parse_json_body,
     parse_json_or_query, parse_query_map,
 };
 use paths::{
@@ -42,6 +42,11 @@ fn handle_request(mut req: Request, started_at: Instant) {
     let method = req.method().clone();
     let raw_url = req.url().to_string();
     let path = raw_url.split('?').next().unwrap_or("/");
+
+    if is_from_web_page(req.headers()) {
+        let _ = req.respond(error_response(403, "拒绝来自网页的请求"));
+        return;
+    }
 
     // Fast lane 1: Persistent binary frame push stream (hands socket off to dedicated stream thread
     // immediately so none of the HTTP worker threads are tied up).

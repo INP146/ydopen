@@ -111,9 +111,49 @@ pub fn parse_json_or_query<T: DeserializeOwned>(
     from_query(&query)
 }
 
+fn is_loopback_host(host: &str) -> bool {
+    let name = match host.rsplit_once(':') {
+        Some((name, port)) if port.bytes().all(|b| b.is_ascii_digit()) => name,
+        _ => host,
+    };
+    ["127.0.0.1", "localhost", "[::1]"]
+        .iter()
+        .any(|allowed| name.eq_ignore_ascii_case(allowed))
+}
+
+/// The desktop maps this API to a loopback port on the computer, where any web page can send
+/// requests to it. Browsers mark those with `Origin`, and DNS rebinding shows up as a foreign
+/// `Host`. The desktop sends neither.
+pub fn is_from_web_page(headers: &[Header]) -> bool {
+    headers.iter().any(|h| {
+        h.field.equiv("Origin") || (h.field.equiv("Host") && !is_loopback_host(h.value.as_str()))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rejects_requests_sent_by_web_pages() {
+        let check = |pairs: &[(&str, &str)]| {
+            let headers: Vec<Header> = pairs
+                .iter()
+                .map(|(k, v)| Header::from_bytes(k.as_bytes(), v.as_bytes()).unwrap())
+                .collect();
+            is_from_web_page(&headers)
+        };
+        assert!(!check(&[]));
+        for host in ["127.0.0.1:19461", "127.0.0.1", "LOCALHOST:51242", "[::1]:80", "[::1]"] {
+            assert!(!check(&[("Host", host)]), "{host}");
+        }
+        for host in ["evil.example", "evil.example:19461", "127.0.0.1.evil.example:80", ""] {
+            assert!(check(&[("host", host)]), "{host}");
+        }
+        for origin in ["https://evil.example", "null", "http://127.0.0.1:19461"] {
+            assert!(check(&[("Host", "127.0.0.1:19461"), ("origin", origin)]), "{origin}");
+        }
+    }
 
     #[test]
     fn parses_query_parameters_and_percent_decodes_utf8_paths() {

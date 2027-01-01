@@ -41,7 +41,7 @@
   - `src/supervisor.rs`：极简单线程父进程守护（`fork` 不 `exec`，保持 `/proc/<pid>/exe` 与进程名不变；worker 崩溃按 `1s..60s` 指数退避重启，`SIGTERM` 双进程同步退出，父进程被 `SIGKILL` 时子进程经 `PR_SET_PDEATHSIG` 跟着退出防占端口）。
   - `src/proc.rs`：外部命令限时执行扩展 `CommandTimeoutExt` 与守护子进程句柄隔离 `CommandDaemonExt`（强制子进程 `exec` 前对 `fd >= 3` 设置 `FD_CLOEXEC`，防 `sshd` 等继承 `19461` 监听套接字；防 `miniapp_cli`、`update_engine` 等挂起卡死串行化的管理路由锁，子进程退出后最多等 `500ms` 排空管道）。
   - `src/usb.rs`：设备端原生 Linux ConfigFS USB Gadget 幂等重配（`mtp` / `mtp_adb`）、自研 `ydopen-adbd` 守护拉起与 RSA-2048 授权公钥对账。
-  - `tests/`：真实二进制集成测试，`supervisor.rs` 覆盖崩溃恢复与信号退出，`services.rs` 覆盖服务接口与期望状态持久化，`common/` 为共用启动辅助（`#![cfg(target_os = "linux")]`，只在 Linux 构建容器内运行）。
+  - `tests/`：真实二进制集成测试，`supervisor.rs` 覆盖崩溃恢复与信号退出，`services.rs` 覆盖服务接口、期望状态持久化与来源检查，`common/` 为共用启动辅助（`#![cfg(target_os = "linux")]`，只在 Linux 构建容器内运行）。
 - `apps/device/miniapp/`：词典笔端配套 Falcon 应用源码（`src/app.js`、`src/index.js`、`src/api.js`、`src/format.js`、`src/ui.js`、`src/views-system.js`、`src/views-tools.js`，运行于 `936×280` QuickJS `2020-07-05` 宿主，经内置 `http` 模块调 `127.0.0.1:19461`，提供系统概览/电源、系统服务列表、应用管理与设备日志四页控制台）。
 - `toolchains/`：可复现构建工具链：`armv7-musl/Dockerfile`（固定 SHA-256 的 Rust `1.96.0` 交叉编译镜像）、`armv7-musl/Dockerfile.mkfs-erofs`（Alpine 静态编译 `erofs-utils 1.7.1` 并校验无动态 `INTERP`）、`quickjs/quickjs_tool.c`（QuickJS `2020-07-05` 字节码编译与往返校验辅助程序）。
 - `scripts/`：`dev-env.sh`（将 `YDOPEN_HOME` 设为 `<repo>/.dev/home`）与 `.envrc`（direnv 自动加载）、`check-env.mjs`（`dev`/`preview`/`ydopen` 前置检查 Node `>= 22` 与 `YDOPEN_HOME`）、`build-device-bins.sh`（Docker 构建 `mkfs.erofs` 与 `ydopen-agent` 并跑容器内 `cargo test`）、`build-miniapp.ts`（下载校验 QuickJS `2020-07-05`、编译主机字节码工具、生成确定性 `.amr` 包）。
