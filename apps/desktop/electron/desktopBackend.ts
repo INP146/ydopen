@@ -154,6 +154,7 @@ import {
   downloadDirectoryTreeViaAgent,
   isWritableDevicePath,
   listDeviceDirectoryViaAdb,
+  normalizeOctalMode,
   normalizeRemoteDevicePath,
   shellQuotePosix,
   uploadPlanViaAdb,
@@ -1684,6 +1685,35 @@ export class DesktopBackend {
       const { client, serial } = session;
       await this.withDeviceRootShell(client, serial, async () => {
         await client.shell(serial, `rm -rf ${shellQuotePosix(normTarget)}`, 30_000);
+      });
+    }
+  }
+
+  async chmodDevicePath(
+    targetPath: string,
+    modeOctal: string,
+    fullFs = false,
+    recursive = false,
+  ): Promise<void> {
+    const normMode = normalizeOctalMode(modeOctal);
+    const normTarget = normalizeRemoteDevicePath(targetPath, {
+      fullFs,
+      forWrite: true,
+      forDestructive: true,
+    });
+    const session = await this.requireAgentSession();
+    try {
+      await session.agentClient.chmodPath(normTarget, normMode, fullFs, recursive);
+    } catch (err) {
+      if (session.transport === 'wireless') throw err;
+      const { client, serial } = session;
+      const flag = recursive ? '-R ' : '';
+      await this.withDeviceRootShell(client, serial, async () => {
+        await client.shell(
+          serial,
+          `chmod ${flag}${normMode} ${shellQuotePosix(normTarget)}`,
+          recursive ? 60_000 : 15_000,
+        );
       });
     }
   }

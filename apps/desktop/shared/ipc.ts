@@ -1134,6 +1134,12 @@ export interface YdopenDesktopApi {
   createDeviceDirectory(dirPath: string, fullFs?: boolean): Promise<void>;
   renameDevicePath(fromPath: string, toPath: string, fullFs?: boolean): Promise<void>;
   deleteDevicePath(targetPath: string, fullFs?: boolean): Promise<void>;
+  chmodDevicePath(
+    targetPath: string,
+    modeOctal: string,
+    fullFs?: boolean,
+    recursive?: boolean,
+  ): Promise<void>;
   readDeviceTextFile(remotePath: string, fullFs?: boolean): Promise<DeviceTextFileContent>;
   writeDeviceTextFile(
     remotePath: string,

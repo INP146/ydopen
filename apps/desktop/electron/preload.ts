@@ -115,6 +115,12 @@ const api: YdopenDesktopApi = {
     ipcRenderer.invoke('ydopen:renameDevicePath', fromPath, toPath, fullFs),
   deleteDevicePath: (targetPath: string, fullFs?: boolean) =>
     ipcRenderer.invoke('ydopen:deleteDevicePath', targetPath, fullFs),
+  chmodDevicePath: (
+    targetPath: string,
+    modeOctal: string,
+    fullFs?: boolean,
+    recursive?: boolean,
+  ) => ipcRenderer.invoke('ydopen:chmodDevicePath', targetPath, modeOctal, fullFs, recursive),
   readDeviceTextFile: (remotePath: string, fullFs?: boolean) =>
     ipcRenderer.invoke('ydopen:readDeviceTextFile', remotePath, fullFs),
   writeDeviceTextFile: (remotePath: string, content: string, fullFs?: boolean) =>

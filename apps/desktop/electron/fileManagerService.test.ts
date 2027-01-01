@@ -6,6 +6,7 @@ import {
   assertNotBinaryBuffer,
   buildLocalUploadPlan,
   isWritableDevicePath,
+  normalizeOctalMode,
   normalizeRemoteDevicePath,
   shellQuotePosix,
 } from './fileManagerService.js';
@@ -70,5 +71,10 @@ describe('fileManagerService', () => {
     expect(() => assertNotBinaryBuffer(Buffer.from([0x7f, 0x45, 0x4c, 0x46, 0x00]))).toThrow(
       /二进制/,
     );
+
+    expect(normalizeOctalMode('755')).toBe('0755');
+    expect(normalizeOctalMode('0644')).toBe('0644');
+    expect(() => normalizeOctalMode('0999')).toThrow(/无效的八进制权限值/);
+    expect(() => normalizeOctalMode('77777')).toThrow(/无效的八进制权限值/);
   });
 });

@@ -706,6 +706,20 @@ export class UsbAgentClient {
     return this.requestJson('POST', '/files/delete', { path: targetPath, fullFs });
   }
 
+  chmodPath(
+    targetPath: string,
+    mode: string,
+    fullFs = false,
+    recursive = false,
+  ): Promise<{ ok: boolean; path: string }> {
+    return this.requestJson('POST', '/files/chmod', {
+      path: targetPath,
+      mode,
+      fullFs,
+      recursive,
+    });
+  }
+
   async uploadFileStream(
     localFilePath: string,
     remoteFilePath: string,

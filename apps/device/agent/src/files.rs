@@ -58,6 +58,17 @@ pub struct RenamePathRequest {
     pub full_fs: bool,
 }
 
+#[derive(Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ChmodPathRequest {
+    pub path: String,
+    pub mode: String,
+    #[serde(default)]
+    pub full_fs: bool,
+    #[serde(default)]
+    pub recursive: bool,
+}
+
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct FileMutationResponse {
@@ -530,6 +541,95 @@ pub fn delete_entry(req: PathMutationRequest) -> Result<FileMutationResponse, St
     delete_entry_with_roots(&req.path, req.full_fs, default_root, &writable)
 }
 
+fn parse_octal_mode(raw: &str) -> Result<u32, String> {
+    let trimmed = raw.trim();
+    if trimmed.len() < 3
+        || trimmed.len() > 4
+        || !trimmed.bytes().all(|b| (b'0'..=b'7').contains(&b))
+    {
+        return Err(format!("无效的八进制权限值：{raw}"));
+    }
+    let mode = u32::from_str_radix(trimmed, 8)
+        .map_err(|e| format!("解析权限值失败：{e}"))?;
+    if mode > 0o7777 {
+        return Err(format!("权限值超出范围：{raw}"));
+    }
+    Ok(mode)
+}
+
+fn chmod_recursive(dir: &Path, mode: u32) -> Result<(), String> {
+    let entries = fs::read_dir(dir)
+        .map_err(|e| format!("读取目录失败 {}：{e}", dir.display()))?;
+    for entry in entries {
+        let entry = entry.map_err(|e| format!("遍历目录项失败 {}：{e}", dir.display()))?;
+        let child = entry.path();
+        let sym_meta = fs::symlink_metadata(&child)
+            .map_err(|e| format!("读取元信息失败 {}：{e}", child.display()))?;
+        let ft = sym_meta.file_type();
+        // 严格跳过符号链接与特殊设备节点，避免递归跟随跳出目录
+        if ft.is_symlink() || is_special_device_or_pipe(&ft) {
+            continue;
+        }
+        fs::set_permissions(&child, fs::Permissions::from_mode(mode))
+            .map_err(|e| format!("修改权限失败 {}：{e}", child.display()))?;
+        if ft.is_dir() {
+            chmod_recursive(&child, mode)?;
+        }
+    }
+    Ok(())
+}
+
+pub fn chmod_entry_with_roots(
+    raw_path: &str,
+    raw_mode: &str,
+    full_fs: bool,
+    recursive: bool,
+    default_root: &Path,
+    writable_roots: &[&Path],
+) -> Result<FileMutationResponse, String> {
+    let mode = parse_octal_mode(raw_mode)?;
+    let target = resolve_path_with_roots(
+        raw_path,
+        default_root,
+        writable_roots,
+        full_fs,
+        true,
+        true,
+    )?;
+    let sym_meta = fs::symlink_metadata(&target)
+        .map_err(|e| format!("目标不存在 {}：{e}", target.display()))?;
+    let ft = sym_meta.file_type();
+    if ft.is_symlink() {
+        return Err(String::from("不支持修改符号链接本身的权限"));
+    }
+    if is_special_device_or_pipe(&ft) {
+        return Err(String::from("禁止修改特殊设备或管道文件权限"));
+    }
+    fs::set_permissions(&target, fs::Permissions::from_mode(mode))
+        .map_err(|e| format!("修改权限失败 {}：{e}", target.display()))?;
+    if recursive && ft.is_dir() {
+        chmod_recursive(&target, mode)?;
+    }
+    Ok(FileMutationResponse {
+        ok: true,
+        path: target.to_string_lossy().into_owned(),
+        bytes_written: None,
+    })
+}
+
+pub fn chmod_entry(req: ChmodPathRequest) -> Result<FileMutationResponse, String> {
+    let default_root = Path::new(DEFAULT_USERDISK_ROOT);
+    let writable: Vec<&Path> = WRITABLE_MOUNT_ROOTS.iter().map(Path::new).collect();
+    chmod_entry_with_roots(
+        &req.path,
+        &req.mode,
+        req.full_fs,
+        req.recursive,
+        default_root,
+        &writable,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -642,6 +742,62 @@ mod tests {
             list_directory_with_roots(&userdisk.to_string_lossy(), false, &userdisk, &writable)
                 .unwrap();
         assert_eq!(after_del.entries.len(), 1);
+
+        let _ = fs::remove_dir_all(&temp);
+    }
+
+    #[test]
+    fn chmods_regular_files_and_rejects_invalid_modes_or_symlinks() {
+        let temp = std::env::temp_dir().join(format!(
+            "ydopen-files-chmod-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let userdisk = temp.join("userdisk");
+        fs::create_dir_all(&userdisk).unwrap();
+        let script = userdisk.join("run.sh");
+        fs::write(&script, b"#!/bin/sh\necho ok\n").unwrap();
+        let link = userdisk.join("run.link");
+        symlink(&script, &link).unwrap();
+
+        let script_str = script.to_string_lossy().into_owned();
+        let link_str = link.to_string_lossy().into_owned();
+
+        chmod_entry_with_roots(&script_str, "0755", false, false, &userdisk, &[&userdisk]).unwrap();
+        let actual_mode = fs::metadata(&script).unwrap().permissions().mode() & 0o7777;
+        assert_eq!(actual_mode, 0o755);
+
+        let sub = userdisk.join("nested");
+        let child_file = sub.join("a.txt");
+        fs::create_dir_all(&sub).unwrap();
+        fs::write(&child_file, b"hi").unwrap();
+        fs::set_permissions(&child_file, fs::Permissions::from_mode(0o600)).unwrap();
+        chmod_entry_with_roots(
+            &sub.to_string_lossy(),
+            "0755",
+            false,
+            true,
+            &userdisk,
+            &[&userdisk],
+        )
+        .unwrap();
+        assert_eq!(fs::metadata(&child_file).unwrap().permissions().mode() & 0o7777, 0o755);
+
+        assert!(
+            chmod_entry_with_roots(&script_str, "0999", false, false, &userdisk, &[&userdisk])
+                .is_err()
+        );
+        assert!(
+            chmod_entry_with_roots(&script_str, "77777", false, false, &userdisk, &[&userdisk])
+                .is_err()
+        );
+        assert!(
+            chmod_entry_with_roots(&link_str, "0644", false, false, &userdisk, &[&userdisk])
+                .is_err()
+        );
 
         let _ = fs::remove_dir_all(&temp);
     }

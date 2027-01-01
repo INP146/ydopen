@@ -778,6 +778,11 @@ function registerIpcHandlers(): void {
       backend.deleteDevicePath(targetPath, fullFs),
   );
   ipcMain.handle(
+    'ydopen:chmodDevicePath',
+    (_ev, targetPath: string, modeOctal: string, fullFs?: boolean, recursive?: boolean) =>
+      backend.chmodDevicePath(targetPath, modeOctal, fullFs, recursive),
+  );
+  ipcMain.handle(
     'ydopen:readDeviceTextFile',
     (_ev, remotePath: string, fullFs?: boolean) =>
       backend.readDeviceTextFile(remotePath, fullFs),
