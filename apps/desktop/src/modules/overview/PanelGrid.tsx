@@ -9,12 +9,12 @@ import {
   KeyRound,
   Layers,
   Play,
-  Sparkles,
   Usb,
   Wifi,
   type LucideIcon,
 } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
+import { MiniappIcon } from '../../components/MiniappIcon.js';
 import { Badge } from '../../components/ui/badge.js';
 import { Card } from '../../components/ui/card.js';
 import { cn } from '../../lib/utils.js';
@@ -249,10 +249,12 @@ function ServicesCardBody({
 
 function AppsCardBody({
   panel,
+  deviceSerial,
   busy,
   onLaunchApp,
 }: {
   panel: AppsPanelData;
+  deviceSerial: string | null;
   busy: boolean;
   onLaunchApp: (appId: string, name: string) => void;
 }) {
@@ -264,20 +266,13 @@ function AppsCardBody({
             key={app.appId}
             className="flex items-center gap-2.5 rounded-lg px-2 py-1.5 transition-colors hover:bg-muted/50"
           >
-            <span
-              className={cn(
-                'flex size-6 shrink-0 items-center justify-center rounded-md border text-[11px]',
-                app.isCompanion
-                  ? 'border-sky-500/25 bg-sky-500/10 text-sky-600 dark:text-sky-400'
-                  : 'border-border/60 bg-muted/70 text-muted-foreground',
-              )}
-            >
-              {app.isCompanion ? (
-                <Sparkles className="size-3" />
-              ) : (
-                <AppWindow className="size-3" />
-              )}
-            </span>
+            <MiniappIcon
+              appId={app.appId}
+              version={app.version}
+              serial={deviceSerial}
+              isCompanion={app.isCompanion}
+              sizeClass="size-6"
+            />
 
             <div className="min-w-0 flex-1">
               <div className="flex items-baseline gap-1.5">
@@ -548,12 +543,14 @@ function RuntimeCardBody({ panel }: { panel: RuntimePanelData }) {
 /** 概览下半区：按数据形态定制的独立 Bento 卡片网格 */
 export function PanelGrid({
   panels,
+  deviceSerial,
   busy,
   onNavigate,
   onLaunchApp,
   onNotice,
 }: {
   panels: OverviewPanel[];
+  deviceSerial: string | null;
   busy: boolean;
   onNavigate: (moduleKey: ToolboxModuleKey) => void;
   onLaunchApp: (appId: string, name: string) => void;
@@ -578,7 +575,14 @@ export function PanelGrid({
       case 'services':
         return <ServicesCardBody panel={panel} onNavigate={onNavigate} />;
       case 'apps':
-        return <AppsCardBody panel={panel} busy={busy} onLaunchApp={onLaunchApp} />;
+        return (
+          <AppsCardBody
+            panel={panel}
+            deviceSerial={deviceSerial}
+            busy={busy}
+            onLaunchApp={onLaunchApp}
+          />
+        );
       case 'library':
         return <LibraryCardBody panel={panel} />;
       case 'access':

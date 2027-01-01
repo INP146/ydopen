@@ -306,7 +306,8 @@ export function App() {
           <main
             className={cn(
               'flex-1 px-6 py-5',
-              activeModule === 'debug' ||
+              activeModule === 'apps' ||
+                activeModule === 'debug' ||
                 activeModule === 'files' ||
                 activeModule === 'photos' ||
                 activeModule === 'wordbook' ||
@@ -319,7 +320,8 @@ export function App() {
             <div
               className={cn(
                 'mx-auto flex w-full flex-col gap-4',
-                activeModule === 'debug' ||
+                activeModule === 'apps' ||
+                  activeModule === 'debug' ||
                   activeModule === 'files' ||
                   activeModule === 'photos' ||
                   activeModule === 'wordbook' ||

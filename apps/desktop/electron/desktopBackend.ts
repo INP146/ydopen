@@ -167,9 +167,12 @@ import {
   switchToOtherSlotAndReboot,
 } from './hardPersistenceService.js';
 import {
+  MINIAPP_PKG_ROOT,
   YDOPEN_MINIAPP_ID,
   assertMiniappCliSuccess,
+  assertSafeMiniappId,
   assertValidAmrArchive,
+  detectImageMimeFromBuffer,
   installCompanionMiniapp,
   installMiniappAmrViaAdb,
   launchCompanionMiniapp,
@@ -177,6 +180,7 @@ import {
   listInstalledMiniappsViaAdb,
   probeAppGuardViaAdb,
   resolveCompanionMiniappAmr,
+  resolveManifestIconCandidates,
   setAppGuardViaAdb,
   uninstallCompanionMiniapp,
   uninstallMiniappByIdViaAdb,
@@ -1818,6 +1822,58 @@ export class DesktopBackend {
         buffer,
         mimeType: guessImageMimeType(normalizedPath),
       };
+    } finally {
+      await fs.promises.rm(scratchDir, { recursive: true, force: true });
+    }
+  }
+
+  /**
+   * 读取笔端已安装 Falcon 应用的真实桌面图标（从 `/userdisk` 内的 manifest.json 定位，支持 USB 与无线隧道）。
+   */
+  async readMiniappIconBuffer(
+    appId: string,
+  ): Promise<{ buffer: Buffer; mimeType: string } | null> {
+    const safeId = assertSafeMiniappId(appId);
+    const scratchDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'ydopen-appicon-'));
+    try {
+      let activeSlotDir: string | null = null;
+      let manifest: unknown = null;
+
+      for (const slot of ['a', 'b'] as const) {
+        const slotDir = `${MINIAPP_PKG_ROOT}/${safeId}/${slot}`;
+        const manifestDest = path.join(scratchDir, `manifest-${slot}.json`);
+        try {
+          await this.downloadDevicePathToLocal(`${slotDir}/manifest.json`, manifestDest, 'file', false);
+          const raw = await fs.promises.readFile(manifestDest, 'utf8');
+          manifest = JSON.parse(raw);
+          activeSlotDir = slotDir;
+          break;
+        } catch {
+          // 尝试另一槽位
+        }
+      }
+
+      if (!activeSlotDir) return null;
+
+      const candidates = resolveManifestIconCandidates(manifest);
+      for (let i = 0; i < candidates.length; i += 1) {
+        const rel = candidates[i];
+        const iconDest = path.join(scratchDir, `icon-${i}.bin`);
+        try {
+          await this.downloadDevicePathToLocal(`${activeSlotDir}/${rel}`, iconDest, 'file', false);
+          const stat = await fs.promises.stat(iconDest);
+          if (stat.size <= 0 || stat.size > 2 * 1024 * 1024) continue;
+          const buffer = await fs.promises.readFile(iconDest);
+          const mimeType = detectImageMimeFromBuffer(buffer);
+          if (mimeType) {
+            return { buffer, mimeType };
+          }
+        } catch {
+          // 尝试下一个候选图标路径
+        }
+      }
+
+      return null;
     } finally {
       await fs.promises.rm(scratchDir, { recursive: true, force: true });
     }

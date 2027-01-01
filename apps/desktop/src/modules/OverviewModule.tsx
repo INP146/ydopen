@@ -58,6 +58,7 @@ export function OverviewModule({
       <DeviceCard {...actions} />
       <PanelGrid
         panels={overviewPanels(snapshot, privacyMode)}
+        deviceSerial={snapshot.connection.serial}
         busy={Boolean(busyLabel)}
         onNavigate={onNavigate}
         onNotice={onNotice}

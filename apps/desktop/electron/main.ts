@@ -84,12 +84,23 @@ protocol.registerSchemesAsPrivileged([
       corsEnabled: true,
     },
   },
+  {
+    scheme: 'ydopen-appicon',
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true,
+    },
+  },
 ]);
 
 const photoCacheDir = path.join(ydopenPaths.electronDir, 'photo-cache');
 const audioCacheDir = path.join(ydopenPaths.electronDir, 'audio-cache');
+const appIconCacheDir = path.join(ydopenPaths.electronDir, 'appicon-cache');
 const inFlightPhotoFetches = new Map<string, Promise<Buffer>>();
 const inFlightAudioFetches = new Map<string, Promise<string>>();
+const inFlightAppIconFetches = new Map<string, Promise<{ buffer: Buffer; mimeType: string } | null>>();
 const photoDownloadWaiters: Array<() => void> = [];
 let activePhotoDownloads = 0;
 const MAX_CONCURRENT_PHOTO_DOWNLOADS = 4;
@@ -214,6 +225,91 @@ function registerPhotoProtocol(): void {
         headers: {
           'Content-Type': mimeType,
           'Cache-Control': 'public, max-age=3600',
+        },
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return new Response(msg, { status: 404 });
+    }
+  });
+}
+
+async function ensureCachedAppIcon(
+  cacheKey: string,
+  appId: string,
+): Promise<{ buffer: Buffer; mimeType: string } | null> {
+  await fs.promises.mkdir(appIconCacheDir, { recursive: true });
+  const dataFile = path.join(appIconCacheDir, `${cacheKey}.img`);
+  const metaFile = path.join(appIconCacheDir, `${cacheKey}.mime`);
+  const missingFile = path.join(appIconCacheDir, `${cacheKey}.missing`);
+
+  try {
+    await fs.promises.access(missingFile);
+    return null;
+  } catch {
+    // not marked missing
+  }
+
+  try {
+    const [buffer, mimeType] = await Promise.all([
+      fs.promises.readFile(dataFile),
+      fs.promises.readFile(metaFile, 'utf8'),
+    ]);
+    if (buffer.byteLength > 0 && mimeType.trim()) {
+      return { buffer, mimeType: mimeType.trim() };
+    }
+  } catch {
+    // cache miss
+  }
+
+  let pending = inFlightAppIconFetches.get(cacheKey);
+  if (!pending) {
+    pending = withPhotoDownloadSlot(async () => {
+      try {
+        const fetched = await backend.readMiniappIconBuffer(appId);
+        if (!fetched) {
+          await fs.promises.writeFile(missingFile, '1').catch(() => undefined);
+          return null;
+        }
+        await Promise.all([
+          fs.promises.writeFile(dataFile, fetched.buffer),
+          fs.promises.writeFile(metaFile, fetched.mimeType, 'utf8'),
+        ]);
+        return fetched;
+      } finally {
+        inFlightAppIconFetches.delete(cacheKey);
+      }
+    });
+    inFlightAppIconFetches.set(cacheKey, pending);
+  }
+  return pending;
+}
+
+function registerAppIconProtocol(): void {
+  protocol.handle('ydopen-appicon', async (request) => {
+    try {
+      const parsed = new URL(request.url);
+      const appId = (parsed.searchParams.get('appId') ?? '').trim();
+      const version = (parsed.searchParams.get('version') ?? '0').trim();
+      const serial = (parsed.searchParams.get('serial') ?? 'default').trim();
+      if (!appId || !/^[a-zA-Z0-9_-]+$/.test(appId)) {
+        return new Response('invalid appId', { status: 400 });
+      }
+      const cacheKey = crypto
+        .createHash('sha256')
+        .update(`${serial}|${appId}|${version}`)
+        .digest('hex')
+        .slice(0, 32);
+
+      const icon = await ensureCachedAppIcon(cacheKey, appId);
+      if (!icon) {
+        return new Response('icon not found', { status: 404 });
+      }
+      return new Response(new Uint8Array(icon.buffer), {
+        status: 200,
+        headers: {
+          'Content-Type': icon.mimeType,
+          'Cache-Control': 'public, max-age=86400',
         },
       });
     } catch (err) {
@@ -1210,6 +1306,7 @@ void app.whenReady().then(() => {
 
   registerPhotoProtocol();
   registerAudioProtocol();
+  registerAppIconProtocol();
   registerIpcHandlers();
   mainWindow = createMainWindow();
 
