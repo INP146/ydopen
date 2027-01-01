@@ -92,7 +92,12 @@ import {
   runSelectableBackup,
   verifyBackupDirectory,
 } from './backupService.js';
-import { downloadOtaPackage, summarizeOtaPackageOffer } from './otaDownloadService.js';
+import {
+  deleteLocalOtaPackage,
+  downloadOtaPackage,
+  listLocalOtaPackages,
+  summarizeOtaPackageOffer,
+} from './otaDownloadService.js';
 import {
   inspectLocalOtaPackages,
   synthesizeOtaGoldenStockBackup,
@@ -796,6 +801,7 @@ export class DesktopBackend {
       backup,
       backups,
       derivedImages,
+      otaPackages: listLocalOtaPackages(this.paths.otaPackagesDir),
       agent,
       miniapp,
       installedApps,
@@ -2628,6 +2634,11 @@ export class DesktopBackend {
     } finally {
       this.otaDownloadAbort = null;
     }
+  }
+
+  async deleteOtaPackage(fileName: string): Promise<AppSnapshot> {
+    await deleteLocalOtaPackage(this.paths.otaPackagesDir, fileName);
+    return this.getSnapshot();
   }
 
   cancelOtaDownload(): void {

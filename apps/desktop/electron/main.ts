@@ -1137,6 +1137,9 @@ function registerIpcHandlers(): void {
     (_ev, packagePaths: string[], baseBackupDir?: string) =>
       backend.inspectOtaPackages(packagePaths, baseBackupDir),
   );
+  ipcMain.handle('ydopen:deleteOtaPackage', (_ev, fileName: string) =>
+    backend.deleteOtaPackage(fileName),
+  );
   ipcMain.handle('ydopen:checkOtaUpdate', () => backend.checkOtaUpdate());
   ipcMain.handle(
     'ydopen:downloadOtaUpdate',

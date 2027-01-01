@@ -8,7 +8,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { OtaDownloadProgressEvent, OtaPackageOffer } from '../shared/ipc.js';
 import { DesktopBackend } from './desktopBackend.js';
 import { resolveYdopenPaths } from './paths.js';
-import { downloadOtaPackage, summarizeOtaPackageOffer } from './otaDownloadService.js';
+import {
+  deleteLocalOtaPackage,
+  downloadOtaPackage,
+  listLocalOtaPackages,
+  summarizeOtaPackageOffer,
+} from './otaDownloadService.js';
 import {
   encodeYdimgPackedVersion,
   YDIMG_HDR_MAGIC,
@@ -298,8 +303,53 @@ describe('otaDownloadService', () => {
       confirmedHost: summary!.host,
     });
     expect(path.dirname(packagePath)).toBe(paths.otaPackagesDir);
+    expect(listLocalOtaPackages(paths.otaPackagesDir).map((p) => p.filePath)).toEqual([packagePath]);
     // MD5 正确但缺少系统镜像的包仍必须被安全审计拦下。
     expect(report.targetVersion).toBe('4.61.1');
     expect(report.ok).toBe(false);
+  });
+});
+
+describe('本地更新包列表', () => {
+  let dir: string;
+  const md5 = 'a'.repeat(32);
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ydopen-ota-list-'));
+  });
+  afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  it('区分可用、未下完与损坏的包，并忽略其他文件', () => {
+    expect(listLocalOtaPackages(path.join(dir, 'missing'))).toEqual([]);
+    fs.writeFileSync(path.join(dir, `4.61.1-${md5}.img`), buildPackage('4.61.1', 10));
+    fs.writeFileSync(path.join(dir, `4.61.2-${md5}.img.part`), 'partial');
+    fs.writeFileSync(path.join(dir, `4.61.3-${md5}.img`), buildPackage('4.61.1', 10));
+    fs.writeFileSync(path.join(dir, 'notes.txt'), 'x');
+    const byVersion = Object.fromEntries(
+      listLocalOtaPackages(dir).map((p) => [p.targetVersion, [p.state, p.baseVersion]]),
+    );
+    expect(byVersion).toEqual({
+      '4.61.1': ['ready', '4.61.0'],
+      '4.61.2': ['partial', null],
+      '4.61.3': ['invalid', null],
+    });
+  });
+
+  it('文件变化后重新读取包头', () => {
+    const file = path.join(dir, `4.61.1-${md5}.img`);
+    fs.writeFileSync(file, 'broken');
+    expect(listLocalOtaPackages(dir)[0]?.state).toBe('invalid');
+    fs.writeFileSync(file, buildPackage('4.61.1', 10));
+    expect(listLocalOtaPackages(dir)[0]?.state).toBe('ready');
+  });
+
+  it('只删除目录内符合命名的更新包', async () => {
+    const name = `4.61.1-${md5}.img`;
+    const other = path.join(dir, 'notes.txt');
+    fs.writeFileSync(path.join(dir, name), 'x');
+    fs.writeFileSync(other, 'x');
+    await expect(deleteLocalOtaPackage(dir, 'notes.txt')).rejects.toThrow('不是可删除');
+    await expect(deleteLocalOtaPackage(path.join(dir, 'sub'), `../${name}`)).rejects.toThrow('不是可删除');
+    await deleteLocalOtaPackage(dir, name);
+    expect(fs.readdirSync(dir)).toEqual(['notes.txt']);
   });
 });
