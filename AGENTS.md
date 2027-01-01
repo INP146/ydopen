@@ -97,6 +97,7 @@ cargo test --manifest-path apps/device/agent/Cargo.toml
   - 原厂 OTA 机制与离线升级工作流设计 → `docs/ota-upgrade.md`
   - 官方固件版本兼容性矩阵与逐版本变更审计 → `docs/firmware-compatibility.md`
   - 局域网无线 OpenSSH 隧道与 UDP 发现设计 → `docs/wireless-ssh-tunnel.md`
+  - 服务管理器（内置与自定义服务）与连接授权的划分 → `docs/system-services.md`
   - Falcon / QuickJS 原生接口与踩坑清单 → `docs/falcon-miniapp.md`
   - 补上 `docs/TODO.md` 里的某个缺口后删掉对应条目；不另写“交接/现状”汇总文档。
 - 测试按改动范围分级，提交前（或一组改动收尾时）跑一次完整测试：

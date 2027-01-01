@@ -58,7 +58,7 @@ flowchart LR
        ```text
        restrict,port-forwarding,permitopen="127.0.0.1:19461",command="/bin/false" ssh-ed25519 AAAA... ydopen-tunnel@<host-id>
        ```
-       即使该私钥在极端情况下泄露，也无法打开交互式 shell、执行命令或转发除 `19461` 外的其他端口。
+       这些选项只挡住直接打开 shell 和转发其他端口。`ydopen-agent` 的接口具备 root 能力（例如可以上传文件覆盖 `authorized_keys`），所以该私钥泄露等同于 root 凭据泄露，应立即从设备的 `authorized_keys` 中移除对应公钥（见 [system-services.md](system-services.md) 第 7 节）。
      - 通过已信任的 USB 通道读取设备当前的 OpenSSH 主机公钥原文（`ssh_host_ed25519_key.pub`）与指纹、设备唯一标识及当前 `wifiIps`，落盘至本地 `$YDOPEN_HOME/config.json`。
 3. **严格主机公钥校验（防局域网 MITM）**
    - 无线建连时必须使用 USB 配对阶段固定的设备主机公钥做严格比对，**绝不做盲目跳过校验（`StrictHostKeyChecking=no`）**；

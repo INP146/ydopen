@@ -36,6 +36,7 @@ docs/
 ├── falcon-miniapp.md    # 词典笔端 Falcon / QuickJS 应用开发、原生接口与踩坑速查
 ├── architecture.md      # 架构与工具箱工作流设计（自动接入、Agent 集权、母盘派生镜像库与桌面模块架构）
 ├── wireless-ssh-tunnel.md # 局域网无线 OpenSSH 本地端口转发隧道、安全配对与 UDP 发现设计
+├── system-services.md   # 服务管理器（内置与自定义服务）与连接授权的设计和实施步骤
 ├── release.md           # 发布流程、版本号与三端演进维度约定
 ├── data-versioning.md   # 本机 $YDOPEN_HOME 与设备端持久化数据的兼容与迁移规范
 └── TODO.md              # 已知缺口与暂缓的改进
