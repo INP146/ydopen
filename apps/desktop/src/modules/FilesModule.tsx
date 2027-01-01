@@ -1,6 +1,5 @@
 import {
   ArrowUp,
-  Ban,
   BookOpen,
   Check,
   ChevronRight,
@@ -9,6 +8,7 @@ import {
   FileArchive,
   FileAudio,
   FileCode,
+  FileText,
   Folder,
   FolderOpen,
   FolderPlus,
@@ -22,6 +22,7 @@ import {
   Search,
   Trash2,
   Upload,
+  UploadCloud,
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useState, type DragEvent } from 'react';
@@ -29,6 +30,7 @@ import type {
   AppSnapshot,
   DeviceDirectoryListing,
   DeviceFileEntry,
+  DeviceTextFileContent,
 } from '../../shared/ipc.js';
 import { desktopApi, formatBytes } from '../api.js';
 import {
@@ -42,15 +44,8 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from '../components/ui/alert-dialog.js';
-import { Badge } from '../components/ui/badge.js';
 import { Button } from '../components/ui/button.js';
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '../components/ui/card.js';
+import { Card } from '../components/ui/card.js';
 import { Input } from '../components/ui/input.js';
 import { Label } from '../components/ui/label.js';
 import { Switch } from '../components/ui/switch.js';
@@ -68,6 +63,7 @@ import {
   TooltipTrigger,
 } from '../components/ui/tooltip.js';
 import { cn } from '../lib/utils.js';
+import { TextFileDialog, isTextViewableFile } from './files/TextFileDialog.js';
 
 export interface FilesModuleProps {
   snapshot: AppSnapshot;
@@ -96,28 +92,28 @@ function joinPosixPath(parent: string, child: string): string {
 
 function renderEntryIcon(entry: DeviceFileEntry) {
   if (entry.kind === 'dir') {
-    return <Folder className="size-4 shrink-0 text-sky-600 dark:text-sky-400" />;
+    return <Folder className="size-4 shrink-0 text-foreground/80" />;
   }
   if (entry.kind === 'symlink') {
-    return <Link2 className="size-4 shrink-0 text-amber-600 dark:text-amber-400" />;
+    return <Link2 className="size-4 shrink-0 text-amber-600/90 dark:text-amber-400/90" />;
   }
   const lower = entry.name.toLowerCase();
   if (/\.(amr|zip|tar|gz|xz|7z)$/.test(lower)) {
-    return <FileArchive className="size-4 shrink-0 text-amber-600 dark:text-amber-300" />;
+    return <FileArchive className="size-4 shrink-0 text-muted-foreground" />;
   }
   if (/\.(mp3|wav|flac|m4a|ogg|aac)$/.test(lower)) {
-    return <FileAudio className="size-4 shrink-0 text-purple-600 dark:text-purple-400" />;
+    return <FileAudio className="size-4 shrink-0 text-muted-foreground" />;
   }
   if (/\.(epub|pdf|txt|md|mobi)$/.test(lower)) {
-    return <BookOpen className="size-4 shrink-0 text-emerald-600 dark:text-emerald-400" />;
+    return <BookOpen className="size-4 shrink-0 text-muted-foreground" />;
   }
   if (/\.(png|jpg|jpeg|webp|bmp|gif|svg)$/.test(lower)) {
-    return <Image className="size-4 shrink-0 text-pink-600 dark:text-pink-400" />;
+    return <Image className="size-4 shrink-0 text-muted-foreground" />;
   }
   if (/\.(js|ts|json|sh|conf|cfg|log|rs|py)$/.test(lower)) {
-    return <FileCode className="size-4 shrink-0 text-foreground/75" />;
+    return <FileCode className="size-4 shrink-0 text-muted-foreground" />;
   }
-  return <File className="size-4 shrink-0 text-muted-foreground" />;
+  return <File className="size-4 shrink-0 text-muted-foreground/80" />;
 }
 
 export function FilesModule({
@@ -135,13 +131,15 @@ export function FilesModule({
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [dragActive, setDragActive] = useState<boolean>(false);
 
-  // 内联新建目录与重命名状态（不依赖 Electron 已禁用的 window.prompt）
+  // 内联新建目录、重命名与纯文本查看/编辑状态（不依赖 Electron 已禁用的 window.prompt）
   const [creatingFolder, setCreatingFolder] = useState<boolean>(false);
   const [newFolderName, setNewFolderName] = useState<string>('');
   const [renamingEntryPath, setRenamingEntryPath] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState<string>('');
+  const [editingFile, setEditingFile] = useState<DeviceTextFileContent | null>(null);
 
   const hasControl = Boolean(snapshot.agent.reachable || snapshot.root.authenticated);
+  const busy = Boolean(busyLabel);
   const overview = snapshot.root.overview;
 
   const loadDirectory = useCallback(
@@ -173,6 +171,29 @@ export function FilesModule({
     setRenamingEntryPath(null);
     void onRunAction('读取目录', async () => {
       await loadDirectory(nextPath, nextFullFs);
+    });
+  }
+
+  function openTextFile(entry: DeviceFileEntry) {
+    void onRunAction(`打开 ${entry.name}`, async () => {
+      const content = await desktopApi().readDeviceTextFile(entry.path, fullFs);
+      setEditingFile(content);
+    });
+  }
+
+  async function saveTextFile(nextContent: string) {
+    if (!editingFile) return;
+    const targetPath = editingFile.path;
+    const parentDir = listing?.currentPath ?? currentPath;
+    await onRunAction(`保存 ${targetPath.slice(targetPath.lastIndexOf('/') + 1)}`, async () => {
+      const res = await desktopApi().writeDeviceTextFile(targetPath, nextContent, fullFs);
+      setEditingFile((prev) =>
+        prev && prev.path === targetPath
+          ? { ...prev, content: nextContent, sizeBytes: res.sizeBytes }
+          : prev,
+      );
+      await loadDirectory(parentDir, fullFs);
+      onNotice(`已保存修改至 ${targetPath}`);
     });
   }
 
@@ -218,7 +239,7 @@ export function FilesModule({
   function handleDragOver(ev: DragEvent<HTMLDivElement>) {
     ev.preventDefault();
     ev.stopPropagation();
-    if (!busyLabel && hasControl && isDirWritable) {
+    if (!busy && hasControl && isDirWritable) {
       setDragActive(true);
     }
   }
@@ -226,14 +247,16 @@ export function FilesModule({
   function handleDragLeave(ev: DragEvent<HTMLDivElement>) {
     ev.preventDefault();
     ev.stopPropagation();
-    setDragActive(false);
+    if (!ev.currentTarget.contains(ev.relatedTarget as Node | null)) {
+      setDragActive(false);
+    }
   }
 
   function handleDrop(ev: DragEvent<HTMLDivElement>) {
     ev.preventDefault();
     ev.stopPropagation();
     setDragActive(false);
-    if (busyLabel || !hasControl || !isDirWritable) return;
+    if (busy || !hasControl || !isDirWritable) return;
 
     const files = Array.from(ev.dataTransfer.files);
     const localPaths = files
@@ -256,256 +279,299 @@ export function FilesModule({
     });
   }
 
-  const filteredEntries: DeviceFileEntry[] = (listing?.entries ?? []).filter(
-    (entry) => {
-      if (!searchQuery.trim()) return true;
-      return entry.name
-        .toLowerCase()
-        .includes(searchQuery.trim().toLowerCase());
-    },
-  );
+  const totalEntries = listing?.entries.length ?? 0;
+  const filteredEntries: DeviceFileEntry[] = (listing?.entries ?? []).filter((entry) => {
+    if (!searchQuery.trim()) return true;
+    return entry.name.toLowerCase().includes(searchQuery.trim().toLowerCase());
+  });
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-4">
+    <div className="flex min-h-0 flex-1 flex-col">
       <Card
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
         className={cn(
-          'min-h-0 flex-1 transition-all',
-          dragActive &&
-            'border-emerald-400 ring-2 ring-emerald-500/25',
+          'relative flex min-h-0 flex-1 flex-col overflow-hidden transition-colors',
+          dragActive && 'border-emerald-500/60 ring-2 ring-emerald-500/20',
         )}
       >
-        <CardHeader className="border-b border-border/70 pb-3.5">
-          <div className="flex items-center gap-2.5">
-            <div className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-muted text-sky-600 dark:text-sky-400">
-              <FolderOpen className="size-4" />
+        {/* 全卡拖拽上传接收蒙层 */}
+        {dragActive && (
+          <div className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center gap-2.5 bg-background/88 backdrop-blur-[2px]">
+            <div className="flex size-11 items-center justify-center rounded-full border border-emerald-500/40 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+              <UploadCloud className="size-5" />
             </div>
-            <div>
-              <CardTitle>词典笔文件管理器</CardTitle>
-              <CardDescription>
-                默认安全沙盒锁定 <code className="font-mono">/userdisk</code>，支持直接将本地文件或文件夹拖入窗口流式上传
-              </CardDescription>
+            <div className="text-sm font-semibold text-foreground">
+              松开以上传到词典笔
+            </div>
+            <div className="font-mono text-xs text-muted-foreground">
+              目标目录：{listing?.currentPath ?? currentPath}
             </div>
           </div>
+        )}
 
-          <div className="flex flex-wrap items-center gap-3">
+        {/* 1. 顶部标题与文件操作 */}
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 px-5 pt-4 pb-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h2 className="text-[14.5px] font-semibold tracking-tight text-foreground">
+              文件管理
+            </h2>
+
             {overview && (
-              <Badge variant="secondary" className="font-mono">
-                <HardDrive className="size-3 text-muted-foreground" />
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-border/80 bg-muted/60 px-2.5 py-0.5 font-mono text-[11px] text-muted-foreground tabular-nums">
+                <HardDrive className="size-3 opacity-80" />
                 可用 {formatBytes(overview.freeUserdiskBytes)}
-              </Badge>
+              </span>
             )}
 
+            {hasControl && listing && !isDirWritable && (
+              <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/[0.08] px-2 py-0.5 text-[11px] text-amber-700 dark:text-amber-400">
+                <Lock className="size-3" />
+                只读分区
+              </span>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
             <Tooltip>
               <TooltipTrigger asChild>
-                <div className="flex items-center gap-2 rounded-md border border-border bg-muted/50 px-2.5 py-1">
+                <div className="mr-1 flex items-center gap-1.5">
                   <Switch
                     id="full-fs-switch"
                     checked={fullFs}
-                    disabled={Boolean(busyLabel)}
+                    disabled={busy}
                     onCheckedChange={handleToggleFullFs}
                   />
                   <Label
                     htmlFor="full-fs-switch"
-                    className="cursor-pointer text-[11.5px] text-foreground/85"
+                    className="cursor-pointer text-[11.5px] text-muted-foreground"
                   >
                     高级全盘浏览
                   </Label>
                 </div>
               </TooltipTrigger>
               <TooltipContent>
-                开启后可只读浏览根文件系统 / 并访问 /userdata 等分区（始终禁止触碰 /dev 特殊设备节点）
+                开启后可只读浏览根文件系统 / 并访问 /userdata 等分区（始终禁止触碰 /dev 节点）
               </TooltipContent>
             </Tooltip>
-          </div>
-        </CardHeader>
 
-        <CardContent className="flex min-h-0 flex-1 flex-col gap-3 pt-4">
-          {/* 1. Finder 风面包屑与路径跳转栏 */}
-          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-muted/40 p-1.5">
             <Button
               type="button"
-              variant="ghost"
-              size="xs"
-              disabled={Boolean(busyLabel) || !hasControl || !listing?.parentPath}
+              variant="outline"
+              size="sm"
+              disabled={busy || !hasControl || !isDirWritable}
               onClick={() => {
-                if (listing?.parentPath) navigateTo(listing.parentPath);
+                const destDir = listing?.currentPath ?? currentPath;
+                void onRunAction('上传文件', async () => {
+                  const res = await desktopApi().pickAndUploadFilesToDevice(
+                    destDir,
+                    'files',
+                    fullFs,
+                  );
+                  if (res) {
+                    await loadDirectory(destDir, fullFs);
+                    await onRefresh();
+                    onNotice(
+                      `已上传 ${res.transferredFiles} 个文件（${formatBytes(res.totalBytes)}）`,
+                    );
+                  }
+                });
               }}
             >
-              <ArrowUp />
-              上一级
+              <Upload />
+              上传文件
             </Button>
 
-            <div className="flex min-w-[180px] flex-1 flex-wrap items-center gap-0.5 overflow-hidden px-1">
-              {breadcrumbs.map((crumb, idx) => (
-                <span key={crumb.path} className="inline-flex items-center gap-0.5">
-                  {idx > 0 && (
-                    <ChevronRight className="size-3 text-muted-foreground/60" />
-                  )}
-                  <button
-                    type="button"
-                    disabled={Boolean(busyLabel) || !hasControl}
-                    onClick={() => navigateTo(crumb.path)}
-                    className={cn(
-                      'cursor-pointer rounded px-1.5 py-0.5 font-mono text-xs transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-50',
-                      idx === breadcrumbs.length - 1
-                        ? 'bg-background font-semibold text-foreground shadow-2xs dark:bg-zinc-900'
-                        : 'text-muted-foreground',
-                    )}
-                  >
-                    {crumb.label}
-                  </button>
-                </span>
-              ))}
-            </div>
-
-            <form
-              className="flex items-center gap-1.5"
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (pathInput.trim()) navigateTo(pathInput.trim());
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={busy || !hasControl || !isDirWritable}
+              onClick={() => {
+                const destDir = listing?.currentPath ?? currentPath;
+                void onRunAction('上传文件夹', async () => {
+                  const res = await desktopApi().pickAndUploadFilesToDevice(
+                    destDir,
+                    'folder',
+                    fullFs,
+                  );
+                  if (res) {
+                    await loadDirectory(destDir, fullFs);
+                    await onRefresh();
+                    onNotice(
+                      `已递归上传文件夹（共 ${res.transferredFiles} 个文件，${formatBytes(res.totalBytes)}）`,
+                    );
+                  }
+                });
               }}
             >
-              <Input
-                className="h-7 w-48 font-mono text-xs"
-                value={pathInput}
-                disabled={!hasControl || Boolean(busyLabel)}
-                onChange={(e) => setPathInput(e.target.value)}
-              />
-              <Button
-                type="submit"
-                variant="secondary"
-                size="xs"
-                disabled={!hasControl || Boolean(busyLabel)}
+              <FolderUp />
+              上传文件夹
+            </Button>
+
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={busy || !hasControl || !isDirWritable}
+              onClick={() => {
+                setCreatingFolder((prev) => !prev);
+                setNewFolderName('');
+              }}
+            >
+              <FolderPlus />
+              新建文件夹
+            </Button>
+
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="刷新目录"
+                  disabled={busy || !hasControl || loadingDir}
+                  onClick={() => navigateTo(listing?.currentPath ?? currentPath)}
+                >
+                  <RefreshCw className={cn('size-3.5', loadingDir && 'animate-spin')} />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>刷新当前目录</TooltipContent>
+            </Tooltip>
+          </div>
+        </div>
+
+        {/* 2. 面包屑导航、路径直达与搜索栏 */}
+        <div className="flex shrink-0 flex-col gap-2 border-y border-border/60 bg-muted/20 px-5 py-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex min-w-0 flex-1 items-center gap-1">
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label="返回上一级"
+                    disabled={busy || !hasControl || !listing?.parentPath}
+                    onClick={() => {
+                      if (listing?.parentPath) navigateTo(listing.parentPath);
+                    }}
+                    className="size-7 shrink-0"
+                  >
+                    <ArrowUp className="size-3.5" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>返回上一级目录</TooltipContent>
+              </Tooltip>
+
+              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-0.5 overflow-hidden">
+                {breadcrumbs.map((crumb, idx) => (
+                  <span key={crumb.path} className="inline-flex items-center gap-0.5">
+                    {idx > 0 && (
+                      <ChevronRight className="size-3 text-muted-foreground/55" />
+                    )}
+                    <button
+                      type="button"
+                      disabled={busy || !hasControl}
+                      onClick={() => navigateTo(crumb.path)}
+                      className={cn(
+                        'cursor-pointer rounded-md px-1.5 py-0.5 font-mono text-xs transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-50',
+                        idx === breadcrumbs.length - 1
+                          ? 'bg-card font-semibold text-foreground shadow-2xs ring-1 ring-border/70'
+                          : 'text-muted-foreground',
+                      )}
+                    >
+                      {crumb.label}
+                    </button>
+                  </span>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <form
+                className="flex items-center gap-1.5"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (pathInput.trim()) navigateTo(pathInput.trim());
+                }}
               >
-                前往
-              </Button>
-            </form>
+                <Input
+                  className="h-7 w-44 bg-card/80 font-mono text-xs"
+                  aria-label="目标路径"
+                  value={pathInput}
+                  disabled={!hasControl || busy}
+                  onChange={(e) => setPathInput(e.target.value)}
+                />
+                <Button
+                  type="submit"
+                  variant="outline"
+                  size="xs"
+                  className="h-7 px-2"
+                  disabled={!hasControl || busy}
+                >
+                  前往
+                </Button>
+              </form>
+
+              <div className="relative w-48">
+                <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground/75" />
+                <Input
+                  className="h-7 bg-card/80 pr-7 pl-8 text-xs"
+                  placeholder="筛选文件名…"
+                  aria-label="筛选当前目录文件名"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    aria-label="清空筛选"
+                    onClick={() => setSearchQuery('')}
+                    className="absolute top-1/2 right-1.5 inline-flex size-5 -translate-y-1/2 cursor-pointer items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
+                  >
+                    <X className="size-3" />
+                  </button>
+                )}
+              </div>
+            </div>
           </div>
 
-          {/* 高级全盘模式快捷书签栏 */}
+          {/* 高级全盘快捷书签 */}
           {fullFs && hasControl && (
-            <div className="flex flex-wrap items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
               {[
-                ['/userdisk', '/userdisk (用户大盘)'],
-                ['/userdata', '/userdata (配置数据)'],
-                ['/oem/secondary/etc/miniapp', '/oem/.../miniapp (预置框架)'],
-                ['/', '/ (只读根分区)'],
+                ['/userdisk', '/userdisk · 用户大盘'],
+                ['/userdata', '/userdata · 配置数据'],
+                ['/oem/secondary/etc/miniapp', '/oem/.../miniapp · 预置框架'],
+                ['/', '/ · 只读根分区'],
               ].map(([p, label]) => (
-                <Button
+                <button
                   key={p}
                   type="button"
-                  variant={currentPath === p ? 'secondary' : 'outline'}
-                  size="xs"
-                  disabled={Boolean(busyLabel)}
+                  disabled={busy}
                   onClick={() => navigateTo(p!)}
-                  className="font-mono"
+                  className={cn(
+                    'cursor-pointer rounded-full border px-2.5 py-0.5 font-mono text-[11px] transition-colors disabled:opacity-50',
+                    currentPath === p
+                      ? 'border-border bg-card font-medium text-foreground shadow-2xs'
+                      : 'border-border/60 bg-transparent text-muted-foreground hover:bg-accent hover:text-foreground',
+                  )}
                 >
                   {label}
-                </Button>
+                </button>
               ))}
             </div>
           )}
+        </div>
 
-          {/* 2. 工具操作与搜索过滤栏 */}
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <Button
-                type="button"
-                size="sm"
-                disabled={Boolean(busyLabel) || !hasControl || !isDirWritable}
-                onClick={() => {
-                  const destDir = listing?.currentPath ?? currentPath;
-                  void onRunAction('上传文件', async () => {
-                    const res = await desktopApi().pickAndUploadFilesToDevice(
-                      destDir,
-                      'files',
-                      fullFs,
-                    );
-                    if (res) {
-                      await loadDirectory(destDir, fullFs);
-                      await onRefresh();
-                      onNotice(
-                        `已上传 ${res.transferredFiles} 个文件（${formatBytes(res.totalBytes)}）`,
-                      );
-                    }
-                  });
-                }}
-              >
-                <Upload />
-                上传文件
-              </Button>
-
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={Boolean(busyLabel) || !hasControl || !isDirWritable}
-                onClick={() => {
-                  const destDir = listing?.currentPath ?? currentPath;
-                  void onRunAction('上传文件夹', async () => {
-                    const res = await desktopApi().pickAndUploadFilesToDevice(
-                      destDir,
-                      'folder',
-                      fullFs,
-                    );
-                    if (res) {
-                      await loadDirectory(destDir, fullFs);
-                      await onRefresh();
-                      onNotice(
-                        `已递归上传文件夹（共 ${res.transferredFiles} 个文件，${formatBytes(res.totalBytes)}）`,
-                      );
-                    }
-                  });
-                }}
-              >
-                <FolderUp />
-                上传文件夹
-              </Button>
-
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={Boolean(busyLabel) || !hasControl || !isDirWritable}
-                onClick={() => {
-                  setCreatingFolder((prev) => !prev);
-                  setNewFolderName('');
-                }}
-              >
-                <FolderPlus />
-                新建文件夹
-              </Button>
-
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                disabled={Boolean(busyLabel) || !hasControl || loadingDir}
-                onClick={() => navigateTo(listing?.currentPath ?? currentPath)}
-              >
-                <RefreshCw className={cn(loadingDir && 'animate-spin')} />
-                {loadingDir ? '读取中…' : '刷新'}
-              </Button>
-            </div>
-
-            <div className="relative min-w-[210px]">
-              <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                className="h-7 pl-8"
-                placeholder="筛选当前目录文件名…"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-              />
-            </div>
-          </div>
-
+        {/* 3. 目录表格区（仅内部滚动，表头吸顶） */}
+        <div className="flex min-h-0 flex-1 flex-col gap-3 px-5 py-3.5">
           {/* 内联新建文件夹表单 */}
           {creatingFolder && (
             <form
-              className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-muted/50 p-2.5"
+              className="flex shrink-0 flex-wrap items-center gap-2 rounded-lg border border-border/80 bg-muted/35 px-3 py-2"
               onSubmit={(e) => {
                 e.preventDefault();
                 const clean = newFolderName.trim();
@@ -521,10 +587,10 @@ export function FilesModule({
                 });
               }}
             >
-              <FolderPlus className="size-4 text-sky-600 dark:text-sky-400" />
-              <span className="text-xs text-foreground/85">新建目录：</span>
+              <FolderPlus className="size-4 shrink-0 text-muted-foreground" />
+              <span className="text-xs font-medium text-foreground/85">新建目录</span>
               <Input
-                className="h-7 flex-1 font-mono"
+                className="h-7 flex-1 bg-card font-mono text-xs"
                 placeholder="输入文件夹名称（如 Books 或 Dicts）"
                 value={newFolderName}
                 autoFocus
@@ -533,11 +599,8 @@ export function FilesModule({
               <Button
                 type="submit"
                 size="xs"
-                disabled={
-                  !newFolderName.trim() ||
-                  newFolderName.includes('/') ||
-                  Boolean(busyLabel)
-                }
+                className="h-7 px-2.5"
+                disabled={!newFolderName.trim() || newFolderName.includes('/') || busy}
               >
                 <Check />
                 创建
@@ -546,6 +609,7 @@ export function FilesModule({
                 type="button"
                 variant="ghost"
                 size="xs"
+                className="h-7"
                 onClick={() => setCreatingFolder(false)}
               >
                 <X />
@@ -554,340 +618,394 @@ export function FilesModule({
             </form>
           )}
 
-          {/* 3. 目录表格区 */}
           {!hasControl ? (
-            <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border bg-muted/30 px-4 text-center text-xs text-muted-foreground">
+            <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-1.5 rounded-lg border border-dashed border-border/80 bg-muted/20 px-4 text-center">
               <FolderOpen className="size-5 text-muted-foreground/70" />
-              <span>
-                通过 USB 连接词典笔后，即可流式浏览与传输 <code className="font-mono">/userdisk</code> 中的电子书、词库与音频资料
+              <span className="text-xs font-medium text-foreground/85">尚未连接词典笔</span>
+              <span className="text-[11.5px] text-muted-foreground">
+                连接后即可流式浏览与传输 <code className="font-mono">/userdisk</code>{' '}
+                中的电子书、词库与音频资料
               </span>
             </div>
           ) : !listing ? (
-            <div className="flex min-h-0 flex-1 items-center justify-center rounded-xl border border-dashed border-border bg-muted/30 text-xs text-muted-foreground">
+            <div className="flex min-h-0 flex-1 items-center justify-center rounded-lg border border-dashed border-border/80 bg-muted/20 text-xs text-muted-foreground">
               正在读取目录内容…
             </div>
+          ) : filteredEntries.length === 0 ? (
+            <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-border/80 bg-muted/20 text-center">
+              <span className="text-xs font-medium text-foreground/85">
+                {searchQuery.trim() ? '没有匹配的文件' : '当前目录为空'}
+              </span>
+              <span className="text-[11.5px] text-muted-foreground">
+                {searchQuery.trim()
+                  ? '换个关键词试试，或清空筛选条件'
+                  : isDirWritable
+                    ? '可直接将电脑上的文件或文件夹拖入此处上传'
+                    : '该只读目录下暂无条目'}
+              </span>
+            </div>
           ) : (
-            <>
-              {!isDirWritable && (
-                <div className="flex shrink-0 items-center gap-2 rounded-lg border border-amber-500/25 bg-amber-500/[0.08] px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
-                  <Lock className="size-3.5 shrink-0" />
-                  <span>
-                    当前目录位于只读文件系统（EROFS），仅支持浏览与导出下载。
-                  </span>
-                </div>
-              )}
+            <div className="min-h-0 flex-1 overflow-auto rounded-lg border border-border/75 [&>[data-slot=table-container]]:overflow-visible">
+              <Table>
+                <TableHeader className="sticky top-0 z-10 bg-muted/95 backdrop-blur-sm">
+                  <TableRow className="hover:bg-transparent">
+                    <TableHead className="h-8 text-[11px]">名称</TableHead>
+                    <TableHead className="h-8 text-[11px]">类型</TableHead>
+                    <TableHead className="h-8 text-[11px]">大小</TableHead>
+                    <TableHead className="h-8 text-[11px]">修改时间</TableHead>
+                    <TableHead className="h-8 text-[11px]">权限</TableHead>
+                    <TableHead className="h-8 text-right text-[11px]">操作</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {filteredEntries.map((entry) => {
+                    const isRenaming = renamingEntryPath === entry.path;
+                    const isProtected = PROTECTED_UI_PATHS.has(entry.path);
+                    const canViewText = isTextViewableFile(entry);
+                    return (
+                      <TableRow key={entry.path}>
+                        <TableCell className="max-w-[340px] py-2">
+                          {isRenaming ? (
+                            <form
+                              className="flex items-center gap-1.5"
+                              onSubmit={(e) => {
+                                e.preventDefault();
+                                const nextName = renameValue.trim();
+                                if (
+                                  !nextName ||
+                                  nextName === entry.name ||
+                                  nextName.includes('/')
+                                ) {
+                                  setRenamingEntryPath(null);
+                                  return;
+                                }
+                                const parentDir = listing.currentPath;
+                                const toPath = joinPosixPath(parentDir, nextName);
+                                void onRunAction('重命名', async () => {
+                                  await desktopApi().renameDevicePath(
+                                    entry.path,
+                                    toPath,
+                                    fullFs,
+                                  );
+                                  setRenamingEntryPath(null);
+                                  await loadDirectory(parentDir, fullFs);
+                                  onNotice(`已重命名为 ${nextName}`);
+                                });
+                              }}
+                            >
+                              <Input
+                                className="h-7 font-mono text-xs"
+                                value={renameValue}
+                                autoFocus
+                                onChange={(e) => setRenameValue(e.target.value)}
+                              />
+                              <Button type="submit" size="xs">
+                                <Check />
+                              </Button>
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="xs"
+                                onClick={() => setRenamingEntryPath(null)}
+                              >
+                                <X />
+                              </Button>
+                            </form>
+                          ) : entry.kind === 'dir' ? (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => navigateTo(entry.path)}
+                              className="inline-flex max-w-full cursor-pointer items-center gap-2 text-left font-mono text-xs font-medium text-foreground transition-colors hover:underline disabled:opacity-50"
+                            >
+                              {renderEntryIcon(entry)}
+                              <span className="truncate">{entry.name}</span>
+                            </button>
+                          ) : canViewText ? (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => openTextFile(entry)}
+                              className="inline-flex max-w-full cursor-pointer items-center gap-2 text-left font-mono text-xs text-foreground/90 transition-colors hover:text-foreground hover:underline disabled:opacity-50"
+                            >
+                              {renderEntryIcon(entry)}
+                              <span className="truncate">{entry.name}</span>
+                            </button>
+                          ) : (
+                            <div className="flex items-center gap-2 font-mono text-xs text-foreground/90">
+                              {renderEntryIcon(entry)}
+                              <span className="truncate">
+                                {entry.name}
+                                {entry.symlinkTarget ? ` → ${entry.symlinkTarget}` : ''}
+                              </span>
+                            </div>
+                          )}
+                        </TableCell>
 
-              {filteredEntries.length === 0 ? (
-                <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-border bg-muted/30 text-xs text-muted-foreground">
-                  <span>
-                    {searchQuery.trim()
-                      ? '当前目录没有匹配筛选条件的文件'
-                      : '当前文件夹为空'}
-                  </span>
-                  {!searchQuery.trim() && isDirWritable && (
-                    <span className="text-[11px] text-muted-foreground/80">
-                      可直接将电脑上的文件或文件夹拖拽到此卡片内上传
-                    </span>
-                  )}
-                </div>
-              ) : (
-                <div className="min-h-0 flex-1 overflow-auto rounded-lg border border-border [&>[data-slot=table-container]]:overflow-visible">
-                  <Table>
-                    <TableHeader className="sticky top-0 z-10 bg-muted/95 backdrop-blur-sm">
-                      <TableRow className="hover:bg-transparent">
-                        <TableHead>名称</TableHead>
-                        <TableHead>类型</TableHead>
-                        <TableHead>大小</TableHead>
-                        <TableHead>修改时间</TableHead>
-                        <TableHead>权限</TableHead>
-                        <TableHead className="text-right">操作</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {filteredEntries.map((entry) => {
-                        const isRenaming = renamingEntryPath === entry.path;
-                        const isProtected = PROTECTED_UI_PATHS.has(entry.path);
-                        return (
-                          <TableRow key={entry.path}>
-                            <TableCell className="max-w-[340px]">
-                              {isRenaming ? (
-                                <form
-                                  className="flex items-center gap-1.5"
-                                  onSubmit={(e) => {
-                                    e.preventDefault();
-                                    const nextName = renameValue.trim();
-                                    if (
-                                      !nextName ||
-                                      nextName === entry.name ||
-                                      nextName.includes('/')
-                                    ) {
-                                      setRenamingEntryPath(null);
-                                      return;
-                                    }
-                                    const parentDir = listing.currentPath;
-                                    const toPath = joinPosixPath(parentDir, nextName);
-                                    void onRunAction('重命名', async () => {
-                                      await desktopApi().renameDevicePath(
-                                        entry.path,
-                                        toPath,
-                                        fullFs,
-                                      );
-                                      setRenamingEntryPath(null);
-                                      await loadDirectory(parentDir, fullFs);
-                                      onNotice(`已重命名为 ${nextName}`);
-                                    });
-                                  }}
-                                >
-                                  <Input
-                                    className="h-7 font-mono"
-                                    value={renameValue}
-                                    autoFocus
-                                    onChange={(e) => setRenameValue(e.target.value)}
-                                  />
-                                  <Button type="submit" size="xs">
-                                    <Check />
-                                  </Button>
+                        <TableCell className="py-2">
+                          {entry.kind === 'dir' ? (
+                            <span className="inline-flex items-center rounded-full border border-border/80 bg-muted/60 px-2 py-0.5 text-[11px] font-medium text-foreground/85">
+                              目录
+                            </span>
+                          ) : entry.kind === 'symlink' ? (
+                            <span className="inline-flex items-center gap-1 rounded-full border border-border/75 bg-muted/40 px-2 py-0.5 text-[11px] text-muted-foreground">
+                              <span className="size-1.5 rounded-full bg-amber-500" />
+                              软链
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center rounded-full border border-border/60 px-2 py-0.5 text-[11px] text-muted-foreground">
+                              {entry.kind === 'file' ? '文件' : '特殊'}
+                            </span>
+                          )}
+                        </TableCell>
+
+                        <TableCell className="py-2 font-mono text-[11.5px] text-muted-foreground tabular-nums">
+                          {entry.kind === 'file' ? formatBytes(entry.sizeBytes) : '—'}
+                        </TableCell>
+
+                        <TableCell className="py-2 font-mono text-[11px] text-muted-foreground tabular-nums">
+                          {entry.modifiedAtMs
+                            ? new Date(entry.modifiedAtMs).toLocaleString()
+                            : '—'}
+                        </TableCell>
+
+                        <TableCell className="py-2 font-mono text-[11px] text-muted-foreground">
+                          {entry.modeOctal}
+                        </TableCell>
+
+                        <TableCell className="py-2 text-right">
+                          <div className="inline-flex items-center justify-end gap-1">
+                            {canViewText && (
+                              <Tooltip>
+                                <TooltipTrigger asChild>
                                   <Button
                                     type="button"
                                     variant="ghost"
-                                    size="xs"
-                                    onClick={() => setRenamingEntryPath(null)}
+                                    size="icon-sm"
+                                    aria-label={`查看或编辑 ${entry.name}`}
+                                    disabled={busy}
+                                    className="size-6 text-muted-foreground hover:text-foreground"
+                                    onClick={() => openTextFile(entry)}
                                   >
-                                    <X />
+                                    <FileText className="size-3.5" />
                                   </Button>
-                                </form>
-                              ) : entry.kind === 'dir' ? (
-                                <button
-                                  type="button"
-                                  disabled={Boolean(busyLabel)}
-                                  onClick={() => navigateTo(entry.path)}
-                                  className="inline-flex max-w-full cursor-pointer items-center gap-2 text-left font-mono text-xs font-semibold text-foreground transition-colors hover:text-sky-600 disabled:opacity-50 dark:hover:text-sky-300"
-                                >
-                                  {renderEntryIcon(entry)}
-                                  <span className="truncate">{entry.name}</span>
-                                </button>
-                              ) : (
-                                <div className="flex items-center gap-2 font-mono text-xs text-foreground/90">
-                                  {renderEntryIcon(entry)}
-                                  <span className="truncate">
-                                    {entry.name}
-                                    {entry.symlinkTarget
-                                      ? ` → ${entry.symlinkTarget}`
-                                      : ''}
-                                  </span>
-                                </div>
-                              )}
-                            </TableCell>
+                                </TooltipTrigger>
+                                <TooltipContent>
+                                  {isDirWritable && !isProtected ? '以文本查看 / 编辑' : '以只读文本查看'}
+                                </TooltipContent>
+                              </Tooltip>
+                            )}
 
-                            <TableCell>
-                              <Badge
-                                variant={
-                                  entry.kind === 'dir'
-                                    ? 'info'
-                                    : entry.kind === 'symlink'
-                                      ? 'warning'
-                                      : 'secondary'
-                                }
-                              >
-                                {entry.kind === 'dir'
-                                  ? '目录'
-                                  : entry.kind === 'file'
-                                    ? '文件'
-                                    : entry.kind === 'symlink'
-                                      ? '软链'
-                                      : '特殊'}
-                              </Badge>
-                            </TableCell>
-
-                            <TableCell className="font-mono text-foreground/85 tabular-nums">
-                              {entry.kind === 'file'
-                                ? formatBytes(entry.sizeBytes)
-                                : '—'}
-                            </TableCell>
-
-                            <TableCell className="font-mono text-[11px] text-muted-foreground tabular-nums">
-                              {entry.modifiedAtMs
-                                ? new Date(entry.modifiedAtMs).toLocaleString()
-                                : '—'}
-                            </TableCell>
-
-                            <TableCell className="font-mono text-[11px] text-muted-foreground">
-                              {entry.modeOctal}
-                            </TableCell>
-
-                            <TableCell className="text-right">
-                              <div className="inline-flex items-center justify-end gap-1">
-                                {entry.kind === 'file' || entry.kind === 'dir' ? (
+                            {entry.kind === 'file' || entry.kind === 'dir' ? (
+                              <Tooltip>
+                                <TooltipTrigger asChild>
                                   <Button
                                     type="button"
-                                    variant="outline"
-                                    size="xs"
-                                    disabled={Boolean(busyLabel)}
+                                    variant="ghost"
+                                    size="icon-sm"
+                                    aria-label={`导出 ${entry.name}`}
+                                    disabled={busy}
+                                    className="size-6 text-muted-foreground hover:text-foreground"
                                     onClick={() =>
-                                      void onRunAction(
-                                        `导出 ${entry.name}`,
-                                        async () => {
-                                          const res =
-                                            await desktopApi().downloadDevicePath(
-                                              entry.path,
-                                              entry.kind,
-                                              fullFs,
-                                            );
-                                          if (res) {
-                                            onNotice(
-                                              `已导出至 ${res.targetPath}（${res.transferredFiles} 个文件，${formatBytes(res.totalBytes)}）`,
-                                            );
-                                          }
-                                        },
-                                      )
+                                      void onRunAction(`导出 ${entry.name}`, async () => {
+                                        const res = await desktopApi().downloadDevicePath(
+                                          entry.path,
+                                          entry.kind,
+                                          fullFs,
+                                        );
+                                        if (res) {
+                                          onNotice(
+                                            `已导出至 ${res.targetPath}（${res.transferredFiles} 个文件，${formatBytes(res.totalBytes)}）`,
+                                          );
+                                        }
+                                      })
                                     }
                                   >
-                                    <Download />
-                                    导出
+                                    <Download className="size-3.5" />
                                   </Button>
-                                ) : (
+                                </TooltipTrigger>
+                                <TooltipContent>导出到本机</TooltipContent>
+                              </Tooltip>
+                            ) : (
+                              <Tooltip>
+                                <TooltipTrigger asChild>
+                                  <span className="inline-flex">
+                                    <Button
+                                      type="button"
+                                      variant="ghost"
+                                      size="icon-sm"
+                                      aria-label={`${entry.name} 不可导出`}
+                                      disabled
+                                      className="size-6 text-muted-foreground"
+                                    >
+                                      <Download className="size-3.5" />
+                                    </Button>
+                                  </span>
+                                </TooltipTrigger>
+                                <TooltipContent>仅支持导出普通文件或目录</TooltipContent>
+                              </Tooltip>
+                            )}
+
+                            {isDirWritable &&
+                              (isProtected ? (
+                                <>
                                   <Tooltip>
                                     <TooltipTrigger asChild>
                                       <span className="inline-flex">
                                         <Button
                                           type="button"
-                                          variant="outline"
-                                          size="xs"
+                                          variant="ghost"
+                                          size="icon-sm"
+                                          aria-label={`${entry.name} 不可重命名`}
                                           disabled
+                                          className="size-6 text-muted-foreground"
                                         >
-                                          <Ban />
-                                          导出
+                                          <Pencil className="size-3.5" />
                                         </Button>
                                       </span>
                                     </TooltipTrigger>
-                                    <TooltipContent>仅支持导出普通文件或目录</TooltipContent>
+                                    <TooltipContent>受保护的系统路径，不可重命名</TooltipContent>
                                   </Tooltip>
-                                )}
 
-                                {isDirWritable &&
-                                  (isProtected ? (
-                                    <>
-                                      <Tooltip>
-                                        <TooltipTrigger asChild>
-                                          <span className="inline-flex">
-                                            <Button
-                                              type="button"
-                                              variant="ghost"
-                                              size="xs"
-                                              disabled
-                                              className="text-muted-foreground"
-                                            >
-                                              <Ban />
-                                              重命名
-                                            </Button>
-                                          </span>
-                                        </TooltipTrigger>
-                                        <TooltipContent>受保护的系统路径，不可重命名</TooltipContent>
-                                      </Tooltip>
-
-                                      <Tooltip>
-                                        <TooltipTrigger asChild>
-                                          <span className="inline-flex">
-                                            <Button
-                                              type="button"
-                                              variant="ghost"
-                                              size="xs"
-                                              disabled
-                                              className="text-muted-foreground"
-                                            >
-                                              <Ban />
-                                              删除
-                                            </Button>
-                                          </span>
-                                        </TooltipTrigger>
-                                        <TooltipContent>受保护的系统路径，不可删除</TooltipContent>
-                                      </Tooltip>
-                                    </>
-                                  ) : (
-                                    <>
+                                  <Tooltip>
+                                    <TooltipTrigger asChild>
+                                      <span className="inline-flex">
+                                        <Button
+                                          type="button"
+                                          variant="ghost"
+                                          size="icon-sm"
+                                          aria-label={`${entry.name} 不可删除`}
+                                          disabled
+                                          className="size-6 text-muted-foreground"
+                                        >
+                                          <Trash2 className="size-3.5" />
+                                        </Button>
+                                      </span>
+                                    </TooltipTrigger>
+                                    <TooltipContent>受保护的系统路径，不可删除</TooltipContent>
+                                  </Tooltip>
+                                </>
+                              ) : (
+                                <>
+                                  <Tooltip>
+                                    <TooltipTrigger asChild>
                                       <Button
                                         type="button"
                                         variant="ghost"
-                                        size="xs"
-                                        disabled={Boolean(busyLabel)}
+                                        size="icon-sm"
+                                        aria-label={`重命名 ${entry.name}`}
+                                        disabled={busy}
+                                        className="size-6 text-muted-foreground hover:text-foreground"
                                         onClick={() => {
                                           setRenamingEntryPath(entry.path);
                                           setRenameValue(entry.name);
                                         }}
                                       >
-                                        <Pencil />
-                                        重命名
+                                        <Pencil className="size-3.5" />
                                       </Button>
+                                    </TooltipTrigger>
+                                    <TooltipContent>重命名</TooltipContent>
+                                  </Tooltip>
 
-                                      <AlertDialog>
+                                  <AlertDialog>
+                                    <Tooltip>
+                                      <TooltipTrigger asChild>
                                         <AlertDialogTrigger asChild>
                                           <Button
                                             type="button"
                                             variant="ghost"
-                                            size="xs"
-                                            disabled={Boolean(busyLabel)}
-                                            className="text-muted-foreground hover:bg-red-500/10 hover:text-red-600 dark:hover:text-red-300"
+                                            size="icon-sm"
+                                            aria-label={`删除 ${entry.name}`}
+                                            disabled={busy}
+                                            className="size-6 text-muted-foreground hover:bg-red-500/10 hover:text-red-600 dark:hover:text-red-300"
                                           >
-                                            <Trash2 />
-                                            删除
+                                            <Trash2 className="size-3.5" />
                                           </Button>
                                         </AlertDialogTrigger>
-                                        <AlertDialogContent>
-                                          <AlertDialogHeader>
-                                            <AlertDialogTitle>
-                                              确认永久删除「{entry.name}」？
-                                            </AlertDialogTitle>
-                                            <AlertDialogDescription>
-                                              将从词典笔彻底移除
-                                              {entry.kind === 'dir'
-                                                ? '该文件夹及其包含的全部子文件'
-                                                : '该文件'}
-                                              （路径 <code className="font-mono text-foreground">{entry.path}</code>），删除后不可恢复。
-                                            </AlertDialogDescription>
-                                          </AlertDialogHeader>
-                                          <AlertDialogFooter>
-                                            <AlertDialogCancel>取消</AlertDialogCancel>
-                                            <AlertDialogAction
-                                              className="bg-red-500 text-white hover:bg-red-600"
-                                              onClick={() => {
-                                                const parentDir = listing.currentPath;
-                                                void onRunAction(
-                                                  `删除 ${entry.name}`,
-                                                  async () => {
-                                                    await desktopApi().deleteDevicePath(
-                                                      entry.path,
-                                                      fullFs,
-                                                    );
-                                                    await loadDirectory(
-                                                      parentDir,
-                                                      fullFs,
-                                                    );
-                                                    await onRefresh();
-                                                    onNotice(`已删除 ${entry.path}`);
-                                                  },
-                                                );
-                                              }}
-                                            >
-                                              确认删除
-                                            </AlertDialogAction>
-                                          </AlertDialogFooter>
-                                        </AlertDialogContent>
-                                      </AlertDialog>
-                                    </>
-                                  ))}
-                              </div>
-                            </TableCell>
-                          </TableRow>
-                        );
-                      })}
-                    </TableBody>
-                  </Table>
-                </div>
-              )}
-            </>
+                                      </TooltipTrigger>
+                                      <TooltipContent>删除「{entry.name}」</TooltipContent>
+                                    </Tooltip>
+                                    <AlertDialogContent>
+                                      <AlertDialogHeader>
+                                        <AlertDialogTitle>
+                                          确认永久删除「{entry.name}」？
+                                        </AlertDialogTitle>
+                                        <AlertDialogDescription>
+                                          将从词典笔彻底移除
+                                          {entry.kind === 'dir'
+                                            ? '该文件夹及其包含的全部子文件'
+                                            : '该文件'}
+                                          （路径{' '}
+                                          <code className="font-mono text-foreground">
+                                            {entry.path}
+                                          </code>
+                                          ），删除后不可恢复。
+                                        </AlertDialogDescription>
+                                      </AlertDialogHeader>
+                                      <AlertDialogFooter>
+                                        <AlertDialogCancel>取消</AlertDialogCancel>
+                                        <AlertDialogAction
+                                          className="bg-red-500 text-white hover:bg-red-600"
+                                          onClick={() => {
+                                            const parentDir = listing.currentPath;
+                                            void onRunAction(`删除 ${entry.name}`, async () => {
+                                              await desktopApi().deleteDevicePath(
+                                                entry.path,
+                                                fullFs,
+                                              );
+                                              await loadDirectory(parentDir, fullFs);
+                                              await onRefresh();
+                                              onNotice(`已删除 ${entry.path}`);
+                                            });
+                                          }}
+                                        >
+                                          确认删除
+                                        </AlertDialogAction>
+                                      </AlertDialogFooter>
+                                    </AlertDialogContent>
+                                  </AlertDialog>
+                                </>
+                              ))}
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+            </div>
           )}
-        </CardContent>
+        </div>
+
+        {/* 4. 底部轻状态条 */}
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-border/60 bg-muted/20 px-5 py-2 text-[11px] text-muted-foreground">
+          {hasControl && listing && !isDirWritable ? (
+            <span className="flex items-center gap-1.5 text-amber-700 dark:text-amber-400">
+              <Lock className="size-3 shrink-0" />
+              当前目录位于只读文件系统（EROFS），仅支持浏览与导出下载
+            </span>
+          ) : (
+            <span className="flex items-center gap-1.5">
+              <UploadCloud className="size-3 opacity-75" />
+              默认沙盒锁定 <code className="font-mono text-foreground/80">/userdisk</code>
+              ，支持将本地文件或文件夹直接拖入此处流式上传
+            </span>
+          )}
+          {hasControl && listing && (
+            <span className="tabular-nums">
+              显示 {filteredEntries.length} / {totalEntries} 项
+            </span>
+          )}
+        </div>
       </Card>
+
+      <TextFileDialog
+        file={editingFile}
+        busy={busy}
+        onClose={() => setEditingFile(null)}
+        onSave={saveTextFile}
+        onNotice={onNotice}
+      />
     </div>
   );
 }
