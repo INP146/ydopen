@@ -13,7 +13,7 @@ use std::time::{Duration, SystemTime};
 const DEFAULT_LOG_MAX_BYTES: usize = 64 * 1024;
 const MIN_LOG_MAX_BYTES: usize = 1024;
 const MAX_LOG_MAX_BYTES: usize = 256 * 1024;
-/// Copy-truncate rotation threshold per managed Ydopen log file (`ydopen-agent.log`, `sshd.log`).
+/// Copy-truncate rotation threshold per managed Ydopen log file (`ydopen-agent.log`, `sshd.log`, `adbd.log`).
 pub const MAX_MANAGED_LOG_FILE_BYTES: u64 = 512 * 1024;
 const PNG_SIGNATURE: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
 
@@ -148,6 +148,7 @@ fn managed_log_name(source: &str) -> Option<String> {
     match source {
         "agent" => Some(String::from("ydopen-agent.log")),
         "sshd" => Some(String::from("sshd.log")),
+        "adbd" => Some(String::from("adbd.log")),
         _ => source
             .strip_prefix("service:")
             .filter(|id| custom::is_valid_id(id))
@@ -209,7 +210,7 @@ pub fn read_device_log_with_roots(
             read_log_file(source, &applog_dir.join(&name), name.clone(), vec![name], limit)
         }
         other => Err(format!(
-            "不支持的日志源：{other}（可选 agent / sshd / miniapp / ota / service:<id>）"
+            "不支持的日志源：{other}（可选 agent / sshd / adbd / miniapp / ota / service:<id>）"
         )),
     }
 }
@@ -246,7 +247,7 @@ pub fn rotate_log_file_if_oversized(path: &Path, max_bytes: u64) -> Result<bool,
 
 pub fn rotate_managed_logs_with_roots(ydopen_logs_dir: &Path, runtime_dir: &Path) {
     for dir in [ydopen_logs_dir, runtime_dir] {
-        for name in ["ydopen-agent.log", "sshd.log"] {
+        for name in ["ydopen-agent.log", "sshd.log", "adbd.log"] {
             let _ = rotate_log_file_if_oversized(&dir.join(name), MAX_MANAGED_LOG_FILE_BYTES);
         }
     }
@@ -266,7 +267,7 @@ pub fn clear_device_log_with_roots(
 ) -> Result<LogReadResponse, String> {
     let Some(file_name) = managed_log_name(source) else {
         return Err(format!(
-            "不能清空 {source} 日志，仅支持 agent、sshd 与自定义服务的日志"
+            "不能清空 {source} 日志，仅支持 agent、sshd、adbd 与自定义服务的日志"
         ));
     };
 
@@ -419,6 +420,19 @@ mod tests {
         assert_eq!(cleared.content, "");
         assert_eq!(fs::metadata(&agent_log).unwrap().ino(), original_inode);
         assert!(!logs_dir.join("ydopen-agent.log.1").exists());
+
+        // `adbd` is also a managed log that supports reading and in-place clearing
+        let adbd_log = logs_dir.join("adbd.log");
+        fs::write(&adbd_log, b"ydopen-adbd listening\n").unwrap();
+        let adbd_read =
+            read_device_log_with_roots("adbd", None, None, &logs_dir, &run_dir, &applog_dir)
+                .unwrap();
+        assert!(adbd_read.exists);
+        assert_eq!(adbd_read.selected_file.as_deref(), Some("adbd.log"));
+        assert_eq!(adbd_read.content, "ydopen-adbd listening\n");
+        let adbd_cleared =
+            clear_device_log_with_roots("adbd", &logs_dir, &run_dir, &applog_dir).unwrap();
+        assert_eq!(adbd_cleared.total_bytes, 0);
 
         // Refuses to clear stock `miniapp` or `ota` logs
         fs::write(applog_dir.join("ota.log"), b"stock-ota").unwrap();

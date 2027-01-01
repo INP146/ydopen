@@ -26,6 +26,7 @@ import {
   describeFacts,
   describeState,
   isTransitional,
+  logSourceForService,
   type ServiceTone,
 } from './serviceModel.js';
 
@@ -64,6 +65,7 @@ export function ServiceRow({
   const switchId = `service-autostart-${service.id}`;
   const facts = describeFacts(service);
   const deletable = canDelete(service);
+  const hasLog = logSourceForService(service) !== null;
 
   return (
     <div className="flex flex-col gap-2 px-5 py-3.5 transition-colors hover:bg-muted/20">
@@ -161,55 +163,58 @@ export function ServiceRow({
               </Tooltip>
             )}
 
-            {service.kind === 'custom' && (
-              <>
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-sm"
-                      onClick={onShowLog}
-                      aria-label={`查看 ${service.name} 日志`}
-                    >
-                      <FileText className="size-3.5" />
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent>查看日志</TooltipContent>
-                </Tooltip>
+            {hasLog ? (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    onClick={onShowLog}
+                    aria-label={`查看 ${service.name} 日志`}
+                  >
+                    <FileText className="size-3.5" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>查看日志</TooltipContent>
+              </Tooltip>
+            ) : (
+              // 无独立日志的内置服务留出同等图标位，保证同组所有行的启停/重启按钮垂直对齐
+              <span className="size-7 shrink-0" aria-hidden="true" />
+            )}
 
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-sm"
-                      aria-label={`${service.name} 更多操作`}
-                    >
-                      <MoreHorizontal className="size-3.5" />
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end" className="w-40">
-                    <DropdownMenuItem onSelect={onShowLog}>
-                      <FileText className="size-3.5" />
-                      查看日志
-                    </DropdownMenuItem>
-                    <DropdownMenuItem disabled={disabled} onSelect={onEdit}>
-                      <Pencil className="size-3.5" />
-                      编辑配置
-                    </DropdownMenuItem>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem
-                      disabled={disabled || !deletable}
-                      onSelect={onDelete}
-                      className="text-destructive focus:text-destructive"
-                    >
-                      <Trash2 className="size-3.5" />
-                      {deletable ? '删除服务' : '停止后可删除'}
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              </>
+            {service.kind === 'custom' && (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={`${service.name} 更多操作`}
+                  >
+                    <MoreHorizontal className="size-3.5" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-40">
+                  <DropdownMenuItem onSelect={onShowLog}>
+                    <FileText className="size-3.5" />
+                    查看日志
+                  </DropdownMenuItem>
+                  <DropdownMenuItem disabled={disabled} onSelect={onEdit}>
+                    <Pencil className="size-3.5" />
+                    编辑配置
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    disabled={disabled || !deletable}
+                    onSelect={onDelete}
+                    className="text-destructive focus:text-destructive"
+                  >
+                    <Trash2 className="size-3.5" />
+                    {deletable ? '删除服务' : '停止后可删除'}
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
             )}
           </div>
         </div>

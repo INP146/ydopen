@@ -2,6 +2,7 @@ import {
   SERVICE_SSH,
   SERVICE_USB_ADB,
   type AppSnapshot,
+  type ClearableDeviceLogSource,
   type ServiceAction,
   type ServiceState,
   type ServiceSummary,
@@ -36,6 +37,14 @@ export function isTransitional(service: ServiceSummary): boolean {
 /** 能否删除：必须已经停下，也不会马上自动启动。 */
 export function canDelete(service: ServiceSummary): boolean {
   return service.kind === 'custom' && !service.active && !isRunningState(service.state);
+}
+
+/** 对应可在设备端读取与清空的日志源；无独立守护进程的服务返回 null。 */
+export function logSourceForService(service: ServiceSummary): ClearableDeviceLogSource | null {
+  if (service.kind === 'custom') return `service:${service.id}`;
+  if (service.id === SERVICE_SSH) return 'sshd';
+  if (service.id === SERVICE_USB_ADB) return 'adbd';
+  return null;
 }
 
 function isRunningState(state: ServiceState): boolean {

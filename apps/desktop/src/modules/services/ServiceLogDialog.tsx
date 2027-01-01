@@ -1,12 +1,17 @@
 import { Eraser, Pause, Play, RefreshCw, Search, TriangleAlert, X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
-import type { DeviceLogReadResult, ServiceLogSource, ServiceSummary } from '../../../shared/ipc.js';
+import type {
+  ClearableDeviceLogSource,
+  DeviceLogReadResult,
+  ServiceSummary,
+} from '../../../shared/ipc.js';
 import { desktopApi } from '../../api.js';
 import { LogViewer } from '../../components/LogViewer.js';
 import { Button } from '../../components/ui/button.js';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../../components/ui/dialog.js';
 import { Input } from '../../components/ui/input.js';
 import { cn } from '../../lib/utils.js';
+import { logSourceForService } from './serviceModel.js';
 
 const POLL_MS = 2_000;
 
@@ -17,7 +22,8 @@ export function ServiceLogDialog({
   service: ServiceSummary;
   onClose: () => void;
 }) {
-  const source: ServiceLogSource = `service:${service.id}`;
+  const source: ClearableDeviceLogSource =
+    logSourceForService(service) ?? `service:${service.id}`;
   const [log, setLog] = useState<DeviceLogReadResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [keyword, setKeyword] = useState('');
@@ -90,7 +96,7 @@ export function ServiceLogDialog({
             </span>
           </div>
           <DialogDescription className="sr-only">
-            查看自定义服务的标准输出与错误输出
+            查看服务运行日志
           </DialogDescription>
         </div>
 

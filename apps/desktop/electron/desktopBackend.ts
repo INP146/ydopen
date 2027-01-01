@@ -2668,6 +2668,10 @@ export class DesktopBackend {
           remotePath = '/userdisk/ydopen/logs/sshd.log';
           selectedFile = 'sshd.log';
           availableFiles = ['sshd.log'];
+        } else if (req.source === 'adbd') {
+          remotePath = '/userdisk/ydopen/logs/adbd.log';
+          selectedFile = 'adbd.log';
+          availableFiles = ['adbd.log'];
         } else if (req.source === 'ota') {
           remotePath = '/userdata/applog/ota.log';
           selectedFile = 'ota.log';
@@ -2752,7 +2756,7 @@ export class DesktopBackend {
   }
 
   async clearDeviceLog(source: ClearableDeviceLogSource): Promise<DeviceLogReadResult> {
-    if (source !== 'agent' && source !== 'sshd' && !isServiceLog(source)) {
+    if (source !== 'agent' && source !== 'sshd' && source !== 'adbd' && !isServiceLog(source)) {
       throw new Error(`安全限制：不支持清空 ${String(source)} 日志`);
     }
     const session = await this.requireAgentSession();
@@ -2761,7 +2765,12 @@ export class DesktopBackend {
     } catch (err) {
       if (session.transport === 'wireless' || isServiceLog(source)) throw err;
       const { client, serial } = session;
-      const fileName = source === 'agent' ? 'ydopen-agent.log' : 'sshd.log';
+      const fileName =
+        source === 'agent'
+          ? 'ydopen-agent.log'
+          : source === 'sshd'
+            ? 'sshd.log'
+            : 'adbd.log';
       await this.withDeviceRootShell(client, serial, async () => {
         await client.shell(
           serial,

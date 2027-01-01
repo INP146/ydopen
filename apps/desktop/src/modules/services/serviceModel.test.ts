@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import type { AppSnapshot, ServiceSummary } from '../../../shared/ipc.js';
-import { canDelete, confirmationFor, describeFacts, findService } from './serviceModel.js';
+import {
+  canDelete,
+  confirmationFor,
+  describeFacts,
+  findService,
+  logSourceForService,
+} from './serviceModel.js';
 
 function service(id: string, enabled = true): ServiceSummary {
   return {
@@ -77,5 +83,14 @@ describe('custom services', () => {
 describe('findService', () => {
   it('returns null for an unknown service', () => {
     expect(findService(snapshot('usb', [service('ssh')]), 'demo')).toBeNull();
+  });
+});
+
+describe('logSourceForService', () => {
+  it('maps ssh, usb-adb, and custom services to their device log sources', () => {
+    expect(logSourceForService(service('ssh'))).toBe('sshd');
+    expect(logSourceForService(service('usb-adb'))).toBe('adbd');
+    expect(logSourceForService(service('app-guard'))).toBeNull();
+    expect(logSourceForService({ ...service('demo'), kind: 'custom' })).toBe('service:demo');
   });
 });

@@ -643,8 +643,8 @@ export interface ScreenInputResponse {
 }
 
 export type ServiceLogSource = `service:${string}`;
-export type DeviceLogSource = 'agent' | 'sshd' | 'miniapp' | 'ota' | ServiceLogSource;
-export type ClearableDeviceLogSource = 'agent' | 'sshd' | ServiceLogSource;
+export type DeviceLogSource = 'agent' | 'sshd' | 'adbd' | 'miniapp' | 'ota' | ServiceLogSource;
+export type ClearableDeviceLogSource = 'agent' | 'sshd' | 'adbd' | ServiceLogSource;
 
 export interface DeviceLogReadRequest {
   source: DeviceLogSource;

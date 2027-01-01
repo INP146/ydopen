@@ -107,6 +107,7 @@ export function ScreenLogsModule({
             <TabsList>
               <TabsTrigger value="agent">ydopen-agent</TabsTrigger>
               <TabsTrigger value="sshd">sshd</TabsTrigger>
+              <TabsTrigger value="adbd">adbd</TabsTrigger>
               <TabsTrigger value="miniapp">Falcon 宿主</TabsTrigger>
               <TabsTrigger value="ota">ota</TabsTrigger>
             </TabsList>
@@ -161,7 +162,7 @@ export function ScreenLogsModule({
               {logLoading ? '读取中…' : '刷新'}
             </Button>
 
-            {(logSource === 'agent' || logSource === 'sshd') && (
+            {(logSource === 'agent' || logSource === 'sshd' || logSource === 'adbd') && (
               <Button
                 type="button"
                 variant="outline"
@@ -176,9 +177,13 @@ export function ScreenLogsModule({
                   void onRunAction('清空设备日志', async () => {
                     const cleared = await desktopApi().clearDeviceLog(clearTarget);
                     setLogData(cleared);
-                    onNotice(
-                      `已清空设备端 ${clearTarget === 'agent' ? 'ydopen-agent' : 'sshd'} 日志`,
-                    );
+                    const label =
+                      clearTarget === 'agent'
+                        ? 'ydopen-agent'
+                        : clearTarget === 'sshd'
+                          ? 'sshd'
+                          : 'adbd';
+                    onNotice(`已清空设备端 ${label} 日志`);
                   });
                 }}
               >
