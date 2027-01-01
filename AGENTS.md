@@ -1,6 +1,6 @@
 # Ydopen
 
-面向有道词典笔（当前实机适配：有道 X8 `YDPX8-1 CHN PLUS` / OS `4.61.0`）的开源底层基建与日常工具箱：桌面端为 Electron + TypeScript + React（附共用同一后端的 `ydopen` CLI），设备端为静态 ARMv7 Rust 后台服务 `ydopen-agent` 与 Falcon / QuickJS 配套应用 `ydopen-miniapp.amr`。面向使用者的快速上手见 `README.md`。
+面向有道词典笔（当前实机适配：有道 X8 `YDPX8-1 CHN PLUS` / OS `4.61.0`、`4.61.2`）的开源底层基建与日常工具箱：桌面端为 Electron + TypeScript + React（附共用同一后端的 `ydopen` CLI），设备端为静态 ARMv7 Rust 后台服务 `ydopen-agent` 与 Falcon / QuickJS 配套应用 `ydopen-miniapp.amr`。面向使用者的快速上手见 `README.md`。
 
 功能边界与设计决定分散在 `docs/` 下的各份文档：整体架构、三端版本协同与四阶段重构路线见 `docs/architecture.md`，实机硬件底座、分区表与协议细节见 `docs/overview.md`，词典笔端应用宿主与打包见 `docs/falcon-miniapp.md`，发布与数据迁移规范见 `docs/release.md`、`docs/data-versioning.md`，已知缺口和暂缓的改进见 `docs/TODO.md`。
 
