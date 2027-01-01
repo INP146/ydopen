@@ -96,13 +96,7 @@ impl ServiceStore {
         if previous == Some(value) {
             return Ok(());
         }
-        let result = write_json(
-            &self.paths.enabled_file,
-            &EnabledFile {
-                schema: 1,
-                enabled: self.enabled.clone(),
-            },
-        );
+        let result = self.save_enabled();
         if result.is_err() {
             match previous {
                 Some(old) => self.enabled.insert(id.to_string(), old),
@@ -119,6 +113,27 @@ impl ServiceStore {
         }
     }
 
+    /// Drops everything known about a deleted service.
+    pub fn forget(&mut self, id: &str) -> Result<(), String> {
+        if self.active.remove(id).is_some() {
+            let _ = self.save_active();
+        }
+        match self.enabled.remove(id) {
+            Some(_) => self.save_enabled(),
+            None => Ok(()),
+        }
+    }
+
+    fn save_enabled(&self) -> Result<(), String> {
+        write_json(
+            &self.paths.enabled_file,
+            &EnabledFile {
+                schema: 1,
+                enabled: self.enabled.clone(),
+            },
+        )
+    }
+
     fn save_active(&self) -> Result<(), String> {
         write_json(
             &self.paths.active_file,
@@ -130,11 +145,11 @@ impl ServiceStore {
     }
 }
 
-fn read_json<T: DeserializeOwned>(path: &Path) -> Option<T> {
+pub fn read_json<T: DeserializeOwned>(path: &Path) -> Option<T> {
     serde_json::from_slice(&fs::read(path).ok()?).ok()
 }
 
-fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<(), String> {
+pub fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<(), String> {
     let bytes =
         serde_json::to_vec_pretty(value).map_err(|e| format!("序列化服务状态失败：{e}"))?;
     let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {

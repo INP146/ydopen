@@ -40,11 +40,31 @@ impl Agent {
 
     /// Raw HTTP response, or None while the API is down.
     pub fn request(&self, method: &str, path: &str, extra_headers: &str) -> Option<String> {
+        self.send_request(method, path, extra_headers, "")
+    }
+
+    /// Status code and JSON body. Panics while the API is down.
+    pub fn call(&self, method: &str, path: &str, body: &str) -> (u16, serde_json::Value) {
+        let response = self
+            .send_request(method, path, "", body)
+            .unwrap_or_else(|| panic!("no response: {method} {path}"));
+        let status = response.split(' ').nth(1).unwrap().parse().unwrap();
+        (status, parse_body(&response))
+    }
+
+    fn send_request(
+        &self,
+        method: &str,
+        path: &str,
+        extra_headers: &str,
+        body: &str,
+    ) -> Option<String> {
         let mut stream = TcpStream::connect(self.addr).ok()?;
         stream.set_read_timeout(Some(Duration::from_secs(5))).ok()?;
         let head = format!(
-            "{method} {path} HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\n\
-             Connection: close\r\n{extra_headers}\r\n"
+            "{method} {path} HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n\
+             Connection: close\r\n{extra_headers}\r\n{body}",
+            body.len()
         );
         stream.write_all(head.as_bytes()).ok()?;
         let mut text = String::new();
@@ -78,6 +98,11 @@ impl Drop for Agent {
         let _ = self.child.wait();
         let _ = fs::remove_file(&self.log);
     }
+}
+
+pub fn parse_body(response: &str) -> serde_json::Value {
+    let body = response.split("\r\n\r\n").nth(1).expect("response body");
+    serde_json::from_str(body).unwrap_or_else(|e| panic!("{e}: {response}"))
 }
 
 pub fn free_addr() -> SocketAddr {

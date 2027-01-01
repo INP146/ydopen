@@ -21,18 +21,18 @@ const STABLE_UPTIME: Duration = Duration::from_secs(60);
 static STOPPING: AtomicBool = AtomicBool::new(false);
 static WORKER_PID: AtomicI32 = AtomicI32::new(0);
 
-struct Backoff {
+pub struct Backoff {
     next: Duration,
 }
 
 impl Backoff {
-    fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             next: INITIAL_BACKOFF,
         }
     }
 
-    fn delay_after(&mut self, uptime: Duration) -> Duration {
+    pub fn delay_after(&mut self, uptime: Duration) -> Duration {
         if uptime >= STABLE_UPTIME {
             self.next = INITIAL_BACKOFF;
         }

@@ -26,6 +26,8 @@ pub const YDOPEN_RELEASE_PATH: &str = "/etc/ydopen-release";
 pub const YDOPEN_INIT_SCRIPT_PATH: &str = "/etc/init.d/S98ydopen-agent";
 
 pub const PERSISTENT_SERVICES_FILE: &str = "/userdisk/ydopen/config/services.json";
+pub const SERVICE_DEFINITIONS_DIR: &str = "/userdisk/ydopen/config/services.d";
+pub const SERVICES_BOOT_FILE: &str = "/userdisk/ydopen/config/services-boot.json";
 
 pub const SSH_CONFIG_DIR: &str = "/userdisk/ydopen/config/ssh";
 pub const SSH_RUNTIME_FALLBACK_CONFIG_PATH: &str = "/run/ydopen/sshd_config.fallback";

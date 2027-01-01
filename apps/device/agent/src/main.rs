@@ -102,6 +102,10 @@ fn handle_request(mut req: Request, started_at: Instant) {
         (_, p) if p.starts_with("/services/") => {
             handle_service_route(&mut req, &raw_url, &p["/services/".len()..])
         }
+        (&Method::Post, "/service-manager/resume") => match services::custom::resume() {
+            Ok(()) => json_response(200, &services::list()),
+            Err((status, msg)) => error_response(status, msg),
+        },
         (&Method::Get, "/auth") => json_response(
             200,
             &serde_json::json!({
@@ -311,11 +315,22 @@ fn handle_service_route(
             Some(status) => json_response(200, &status),
             None => not_found(),
         },
+        (&Method::Put, "") => match parse_json_body::<services::custom::SaveRequest>(req) {
+            Ok(body) => match services::custom::save(id, body) {
+                Ok(status) => json_response(200, &status),
+                Err((status, msg)) => error_response(status, msg),
+            },
+            Err(msg) => error_response(400, msg),
+        },
+        (&Method::Delete, "") => match services::custom::delete(id) {
+            Ok(()) => json_response(200, &services::list()),
+            Err((status, msg)) => error_response(status, msg),
+        },
         (&Method::Post, "action") => {
             match parse_json_or_query(req, raw_url, services::ServiceActionRequest::from_query) {
                 Ok(body) => match services::act(id, body.action) {
                     Some(Ok(status)) => json_response(200, &status),
-                    Some(Err(msg)) => error_response(400, msg),
+                    Some(Err((status, msg))) => error_response(status, msg),
                     None => not_found(),
                 },
                 Err(msg) => error_response(400, msg),
@@ -414,6 +429,9 @@ fn run_worker(listen_addr: SocketAddr, first_start: bool) -> i32 {
             return 1;
         }
     };
+
+    // Last on purpose: user services may only start once every way into the device is up.
+    services::custom::start(listen_port);
 
     // Continuous desired-state supervision loop: keeps real OS daemons (`sshd`, `adbd`,
     // `/tmp/.usb_config`, and shell-unlock markers) reconciled toward the authoritative

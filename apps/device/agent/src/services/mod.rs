@@ -2,6 +2,7 @@
 //!
 //! Design and API: `docs/system-services.md`.
 
+pub mod custom;
 mod store;
 
 use crate::{logging, miniapp, proc, ssh, usb};
@@ -76,10 +77,11 @@ impl ServiceState {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ServiceStatus {
-    pub id: &'static str,
+    pub id: String,
+    /// `builtin` or `custom`. The fields after `last_error` only carry data for `custom`.
     pub kind: &'static str,
-    pub name: &'static str,
-    pub description: &'static str,
+    pub name: String,
+    pub description: String,
     pub enabled: bool,
     pub active: bool,
     pub state: ServiceState,
@@ -87,11 +89,22 @@ pub struct ServiceStatus {
     pub uptime_sec: Option<u64>,
     pub detail: Option<String>,
     pub last_error: Option<String>,
+    /// Automatic restarts since boot.
+    pub restarts: u32,
+    pub last_exit: Option<custom::LastExit>,
+    /// The definition changed after the process was started.
+    pub needs_restart: bool,
+    /// Left out of the service list.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub definition: Option<custom::Definition>,
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ServiceList {
     pub services: Vec<ServiceStatus>,
+    /// Why no custom service is being started, if that is the case.
+    pub custom_paused: Option<custom::PauseReason>,
 }
 
 #[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -164,6 +177,24 @@ pub fn is_active(id: &str) -> bool {
     with_state(|st| st.store.is_active(id))
 }
 
+fn is_enabled(id: &str) -> bool {
+    with_state(|st| st.store.is_enabled(id))
+}
+
+fn set_enabled(id: &str, value: bool) -> Result<(), String> {
+    with_state(|st| st.store.set_enabled(id, value))
+}
+
+fn set_active(id: &str, value: bool) {
+    with_state(|st| st.store.set_active(id, value));
+}
+
+fn forget(id: &str) {
+    if let Err(err) = with_state(|st| st.store.forget(id)) {
+        logging::warn("services", &format!("{id}：清除开机自启记录失败：{err}"));
+    }
+}
+
 /// Records the latest outcome. Returns true if it changed, so callers log each error once.
 pub fn set_last_error(id: &'static str, error: Option<String>) -> bool {
     with_state(|st| {
@@ -193,10 +224,10 @@ fn status_of(service: &dyn Service) -> ServiceStatus {
     });
     let observed = service.observe(active, last_error.is_some());
     ServiceStatus {
-        id,
+        id: id.to_string(),
         kind: "builtin",
-        name: service.name(),
-        description: service.description(),
+        name: service.name().to_string(),
+        description: service.description().to_string(),
         enabled,
         active,
         state: observed.state,
@@ -204,12 +235,19 @@ fn status_of(service: &dyn Service) -> ServiceStatus {
         uptime_sec: observed.pid.and_then(proc::process_uptime_sec),
         detail: observed.detail,
         last_error,
+        restarts: 0,
+        last_exit: None,
+        needs_restart: false,
+        definition: None,
     }
 }
 
 pub fn list() -> ServiceList {
+    let (custom, custom_paused) = custom::list();
+    let builtins = BUILTINS.iter().map(|s| status_of(*s));
     ServiceList {
-        services: BUILTINS.iter().map(|s| status_of(*s)).collect(),
+        services: builtins.chain(custom).collect(),
+        custom_paused,
     }
 }
 
@@ -219,26 +257,32 @@ fn find(id: &str) -> Option<&'static dyn Service> {
 
 /// `None` means there is no such service.
 pub fn get(id: &str) -> Option<ServiceStatus> {
-    find(id).map(status_of)
+    find(id).map(status_of).or_else(|| custom::get(id))
 }
 
 /// `None` means there is no such service.
-pub fn act(id: &str, action: ServiceAction) -> Option<Result<ServiceStatus, String>> {
-    let service = find(id)?;
+pub fn act(id: &str, action: ServiceAction) -> Option<Result<ServiceStatus, custom::ApiError>> {
+    let Some(service) = find(id) else {
+        return custom::act(id, action);
+    };
     let _guard = lock_reconcile();
-    Some(apply(service, action).map(|()| status_of(service)))
+    Some(
+        apply(service, action)
+            .map(|()| status_of(service))
+            .map_err(|msg| (400, msg)),
+    )
 }
 
 fn apply(service: &dyn Service, action: ServiceAction) -> Result<(), String> {
     let id = service.id();
     logging::info("services", &format!("{id}：收到操作 {action:?}"));
     match action {
-        ServiceAction::Enable => return with_state(|st| st.store.set_enabled(id, true)),
-        ServiceAction::Disable => return with_state(|st| st.store.set_enabled(id, false)),
+        ServiceAction::Enable => return set_enabled(id, true),
+        ServiceAction::Disable => return set_enabled(id, false),
         _ => {}
     }
     // Desired state first: if the change below fails, the background loop keeps retrying it.
-    with_state(|st| st.store.set_active(id, action != ServiceAction::Stop));
+    set_active(id, action != ServiceAction::Stop);
     let result = match action {
         ServiceAction::Stop => service.stop(),
         ServiceAction::Restart => service.restart(),

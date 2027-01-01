@@ -3,17 +3,12 @@
 
 mod common;
 
-use common::{send, wait_for, Agent};
+use common::{parse_body as json, send, wait_for, Agent};
 use std::fs;
 use std::path::Path;
 
 const GUARD_FLAG: &str = "/userdata/.disable_app_whitelist_clean";
 const SERVICES_FILE: &str = "/userdisk/ydopen/config/services.json";
-
-fn json(response: &str) -> serde_json::Value {
-    let body = response.split("\r\n\r\n").nth(1).expect("response body");
-    serde_json::from_str(body).unwrap_or_else(|e| panic!("{e}: {response}"))
-}
 
 fn guard(agent: &Agent) -> serde_json::Value {
     json(&agent.request("GET", "/services/app-guard", "").unwrap())
