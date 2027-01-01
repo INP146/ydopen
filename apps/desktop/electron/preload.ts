@@ -115,6 +115,10 @@ const api: YdopenDesktopApi = {
     ipcRenderer.invoke('ydopen:renameDevicePath', fromPath, toPath, fullFs),
   deleteDevicePath: (targetPath: string, fullFs?: boolean) =>
     ipcRenderer.invoke('ydopen:deleteDevicePath', targetPath, fullFs),
+  readDeviceTextFile: (remotePath: string, fullFs?: boolean) =>
+    ipcRenderer.invoke('ydopen:readDeviceTextFile', remotePath, fullFs),
+  writeDeviceTextFile: (remotePath: string, content: string, fullFs?: boolean) =>
+    ipcRenderer.invoke('ydopen:writeDeviceTextFile', remotePath, content, fullFs),
   uploadLocalPathsToDevice: (localPaths: string[], remoteDestDir: string, fullFs?: boolean) =>
     ipcRenderer.invoke('ydopen:uploadLocalPathsToDevice', localPaths, remoteDestDir, fullFs),
   pickAndUploadFilesToDevice: (

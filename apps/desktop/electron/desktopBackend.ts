@@ -34,6 +34,7 @@ import {
   type DeviceLogReadRequest,
   type DeviceLogReadResult,
   type DeviceSystemOverview,
+  type DeviceTextFileContent,
   type DeviceWifiAddRequest,
   type FileTransferResult,
   type FlashInactiveSlotRequest,
@@ -147,8 +148,11 @@ import {
   probeLiveDevice,
 } from './deviceProbe.js';
 import {
+  MAX_TEXT_EDIT_BYTES,
+  assertNotBinaryBuffer,
   buildLocalUploadPlan,
   downloadDirectoryTreeViaAgent,
+  isWritableDevicePath,
   listDeviceDirectoryViaAdb,
   normalizeRemoteDevicePath,
   shellQuotePosix,
@@ -1748,6 +1752,63 @@ export class DesktopBackend {
           targetPath: resolvedLocal,
         };
       });
+    }
+  }
+
+  async readDeviceTextFile(
+    remotePath: string,
+    fullFs = false,
+  ): Promise<DeviceTextFileContent> {
+    const normRemote = normalizeRemoteDevicePath(remotePath, { fullFs });
+    const scratchDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'ydopen-text-read-'));
+    const tempFile = path.join(scratchDir, path.posix.basename(normRemote) || 'file.txt');
+    try {
+      await this.downloadDevicePathToLocal(normRemote, tempFile, 'file', fullFs);
+      const stat = await fs.promises.stat(tempFile);
+      if (stat.size > MAX_TEXT_EDIT_BYTES) {
+        throw new Error(
+          `文件体积超过纯文本在线查看上限（${Math.round(MAX_TEXT_EDIT_BYTES / 1024)} KiB），请导出到本机查看`,
+        );
+      }
+      const buf = await fs.promises.readFile(tempFile);
+      assertNotBinaryBuffer(buf);
+      return {
+        path: normRemote,
+        content: buf.toString('utf8'),
+        sizeBytes: buf.byteLength,
+        writable: isWritableDevicePath(normRemote, fullFs),
+      };
+    } finally {
+      await fs.promises.rm(scratchDir, { recursive: true, force: true });
+    }
+  }
+
+  async writeDeviceTextFile(
+    remotePath: string,
+    content: string,
+    fullFs = false,
+  ): Promise<{ path: string; sizeBytes: number }> {
+    const normRemote = normalizeRemoteDevicePath(remotePath, {
+      fullFs,
+      forWrite: true,
+      forDestructive: true,
+    });
+    const buf = Buffer.from(content, 'utf8');
+    if (buf.byteLength > MAX_TEXT_EDIT_BYTES) {
+      throw new Error(
+        `保存内容超过在线编辑大小上限（${Math.round(MAX_TEXT_EDIT_BYTES / 1024)} KiB）`,
+      );
+    }
+    const parentDir = path.posix.dirname(normRemote);
+    const fileName = path.posix.basename(normRemote);
+    const scratchDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'ydopen-text-write-'));
+    const tempFile = path.join(scratchDir, fileName);
+    try {
+      await fs.promises.writeFile(tempFile, buf);
+      await this.uploadLocalPathsToDevice([tempFile], parentDir, fullFs);
+      return { path: normRemote, sizeBytes: buf.byteLength };
+    } finally {
+      await fs.promises.rm(scratchDir, { recursive: true, force: true });
     }
   }
 

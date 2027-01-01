@@ -689,6 +689,13 @@ export interface FileTransferResult {
   targetPath: string;
 }
 
+export interface DeviceTextFileContent {
+  path: string;
+  content: string;
+  sizeBytes: number;
+  writable: boolean;
+}
+
 export type PhotoAlbumSourceId = 'pictures' | 'little-p' | 'ai-camera' | 'failed-ocr';
 
 export interface PhotoAlbumSourceSummary {
@@ -1127,6 +1134,12 @@ export interface YdopenDesktopApi {
   createDeviceDirectory(dirPath: string, fullFs?: boolean): Promise<void>;
   renameDevicePath(fromPath: string, toPath: string, fullFs?: boolean): Promise<void>;
   deleteDevicePath(targetPath: string, fullFs?: boolean): Promise<void>;
+  readDeviceTextFile(remotePath: string, fullFs?: boolean): Promise<DeviceTextFileContent>;
+  writeDeviceTextFile(
+    remotePath: string,
+    content: string,
+    fullFs?: boolean,
+  ): Promise<{ path: string; sizeBytes: number }>;
   uploadLocalPathsToDevice(
     localPaths: string[],
     remoteDestDir: string,

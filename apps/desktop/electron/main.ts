@@ -778,6 +778,16 @@ function registerIpcHandlers(): void {
       backend.deleteDevicePath(targetPath, fullFs),
   );
   ipcMain.handle(
+    'ydopen:readDeviceTextFile',
+    (_ev, remotePath: string, fullFs?: boolean) =>
+      backend.readDeviceTextFile(remotePath, fullFs),
+  );
+  ipcMain.handle(
+    'ydopen:writeDeviceTextFile',
+    (_ev, remotePath: string, content: string, fullFs?: boolean) =>
+      backend.writeDeviceTextFile(remotePath, content, fullFs),
+  );
+  ipcMain.handle(
     'ydopen:uploadLocalPathsToDevice',
     (_ev, localPaths: string[], remoteDestDir: string, fullFs?: boolean) =>
       backend.uploadLocalPathsToDevice(localPaths, remoteDestDir, fullFs),
