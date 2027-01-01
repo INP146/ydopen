@@ -105,6 +105,26 @@ fn stop_agent(mut agent: Agent) {
 }
 
 #[test]
+fn ignores_the_umask_it_was_started_with() {
+    let setup = setup();
+    fs::remove_dir(format!("{CONFIG}/services.d")).unwrap();
+    let agent = setup.agent();
+    put(&agent, "demo", &shell("umask; exec sleep 300"));
+    act(&agent, "demo", "start");
+    assert_eq!(wait_for("output", || log_lines("demo").pop()), "0022");
+    for path in [
+        format!("{CONFIG}/services.d"),
+        format!("{CONFIG}/services.d/demo.json"),
+        LOGS.to_string(),
+    ] {
+        let mode = fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o022, 0, "{path}: {mode:o}");
+    }
+    act(&agent, "demo", "stop");
+    wait_state(&agent, "demo", "stopped");
+}
+
+#[test]
 fn runs_edits_and_deletes_a_service() {
     let setup = setup();
     let agent = setup.agent();

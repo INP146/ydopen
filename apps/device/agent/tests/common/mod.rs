@@ -5,6 +5,7 @@
 use std::fs;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::thread;
@@ -21,12 +22,19 @@ pub struct Agent {
 impl Agent {
     pub fn start_on(addr: SocketAddr) -> Self {
         let log = std::env::temp_dir().join(format!("ydopen-agent-test-{}.log", addr.port()));
-        let child = Command::new(BIN)
+        let mut command = Command::new(BIN);
+        command
             .args(["--listen", &addr.to_string()])
             .stdout(Stdio::null())
-            .stderr(fs::File::create(&log).unwrap())
-            .spawn()
-            .unwrap();
+            .stderr(fs::File::create(&log).unwrap());
+        // What a hot update over USB hands down.
+        unsafe {
+            command.pre_exec(|| {
+                libc::umask(0);
+                Ok(())
+            });
+        }
+        let child = command.spawn().unwrap();
         Self { child, addr, log }
     }
 

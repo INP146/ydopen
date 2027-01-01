@@ -162,6 +162,10 @@ pub fn run(start_banner: &str, worker: &dyn Fn(bool) -> i32) {
     set_stop_handler(handler as libc::sighandler_t);
     mask_stop_signals(libc::SIG_UNBLOCK);
 
+    // A hot update through `ydopen-adbd` hands down its umask of 0, which would leave service
+    // definitions, run as root, writable by every process on the device.
+    unsafe { libc::umask(0o022) };
+
     logging::info("supervisor", start_banner);
 
     let mut backoff = Backoff::new();
