@@ -92,7 +92,12 @@ import {
   runSelectableBackup,
   verifyBackupDirectory,
 } from './backupService.js';
-import { downloadOtaPackage, summarizeOtaPackageOffer } from './otaDownloadService.js';
+import {
+  deleteLocalOtaPackage,
+  downloadOtaPackage,
+  listLocalOtaPackages,
+  summarizeOtaPackageOffer,
+} from './otaDownloadService.js';
 import {
   inspectLocalOtaPackages,
   synthesizeOtaGoldenStockBackup,
@@ -541,6 +546,19 @@ export class DesktopBackend {
     }
   }
 
+  /** 制作镜像专用：公钥会固化进只读槽作救援保底，拿不到就中止，不静默降级。 */
+  private async requireHostAdbKeyLine(adbPath: string): Promise<string> {
+    try {
+      return (await ensureHostAdbPublicKey(adbPath, this.paths.adbDir)).publicKeyLine;
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      throw new Error(
+        `无法读取或生成本机 ADB 公钥，已中止制作镜像（缺少它，清空 /userdisk 后将无法通过 USB ADB 救援）：${reason}`,
+        { cause: error },
+      );
+    }
+  }
+
   async provisionAdb(): Promise<AdbToolStatus> {
     const config = readDesktopConfig(this.paths);
     return provisionAdbTool(this.paths, config.customAdbPath);
@@ -783,6 +801,7 @@ export class DesktopBackend {
       backup,
       backups,
       derivedImages,
+      otaPackages: listLocalOtaPackages(this.paths.otaPackagesDir),
       agent,
       miniapp,
       installedApps,
@@ -1072,7 +1091,7 @@ export class DesktopBackend {
       });
       goldenDir = autoFound?.backupDir ?? null;
     }
-    const hostAdbPublicKeyLine = await this.ensureHostAdbKeyLineSafe(adbPath);
+    const hostAdbPublicKeyLine = await this.requireHostAdbKeyLine(adbPath);
     return this.withDeviceRootShell(client, serial, () =>
       buildDerivedModImage({
         adb: client,
@@ -1119,7 +1138,7 @@ export class DesktopBackend {
     options: HardPersistenceOptions,
     onProgress?: (event: HardPersistenceProgressEvent) => void,
   ): Promise<HardPersistenceFlashResult> {
-    const { client, serial } = await this.requireReadyDevice();
+    const { client, serial, adbPath } = await this.requireReadyDevice();
     const config = readDesktopConfig(this.paths);
     let goldenDir = config.verifiedBackupDir;
     if (!goldenDir) {
@@ -1128,6 +1147,7 @@ export class DesktopBackend {
       });
       goldenDir = autoFound?.backupDir ?? null;
     }
+    const hostAdbPublicKeyLine = await this.requireHostAdbKeyLine(adbPath);
     return this.withDeviceRootShell(client, serial, () =>
       flashHardenedInactiveSlot({
         adb: client,
@@ -1136,6 +1156,7 @@ export class DesktopBackend {
         imagesRootDir: this.paths.imagesDir,
         backupsRootDir: this.paths.backupsDir,
         options,
+        hostAdbPublicKeyLine,
         onProgress,
       }),
     );
@@ -2613,6 +2634,11 @@ export class DesktopBackend {
     } finally {
       this.otaDownloadAbort = null;
     }
+  }
+
+  async deleteOtaPackage(fileName: string): Promise<AppSnapshot> {
+    await deleteLocalOtaPackage(this.paths.otaPackagesDir, fileName);
+    return this.getSnapshot();
   }
 
   cancelOtaDownload(): void {

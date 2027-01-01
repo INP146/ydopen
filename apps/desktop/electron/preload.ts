@@ -239,6 +239,8 @@ const api: YdopenDesktopApi = {
     packagePaths: string[];
     label?: string;
   }) => ipcRenderer.invoke('ydopen:synthesizeOtaGoldenStock', params),
+  deleteOtaPackage: (fileName: string) =>
+    ipcRenderer.invoke('ydopen:deleteOtaPackage', fileName),
   checkOtaUpdate: () => ipcRenderer.invoke('ydopen:checkOtaUpdate'),
   downloadOtaUpdate: (params: { confirmedHost: string; baseBackupDir?: string }) =>
     ipcRenderer.invoke('ydopen:downloadOtaUpdate', params),

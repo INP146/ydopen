@@ -3,8 +3,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import type {
   AppSnapshot,
-  BackupProgressEvent,
-  HardPersistenceProgressEvent,
   ThemeMode,
 } from '../shared/ipc.js';
 import { desktopApi } from './api.js';
@@ -34,6 +32,7 @@ import { ScreenLogsModule } from './modules/ScreenLogsModule.js';
 import { SettingsModule } from './modules/SettingsModule.js';
 import { StockConfigModule } from './modules/StockConfigModule.js';
 import { SystemBackupModule } from './modules/SystemBackupModule.js';
+import { useSystemJob } from './modules/system/useSystemJob.js';
 import { SystemServicesModule } from './modules/SystemServicesModule.js';
 import { WordbookModule } from './modules/WordbookModule.js';
 import type { ToolboxModuleKey } from './navigation.js';
@@ -74,9 +73,6 @@ export function App() {
     readDismissedStandbySyncKeys(),
   );
 
-  const [backupProgress, setBackupProgress] = useState<BackupProgressEvent | null>(null);
-  const [hardProgress, setHardProgress] = useState<HardPersistenceProgressEvent | null>(null);
-
   const notifySuccess = useCallback((msg: string) => {
     toast.success(msg);
   }, []);
@@ -97,12 +93,6 @@ export function App() {
 
   useEffect(() => {
     void refresh();
-    const unsubBackup = desktopApi().onBackupProgress((ev) => {
-      setBackupProgress(ev);
-    });
-    const unsubHard = desktopApi().onHardPersistenceProgress((ev) => {
-      setHardProgress(ev);
-    });
     const timer = window.setInterval(() => {
       if (!busyLabel && !autoConnecting) {
         void desktopApi()
@@ -112,8 +102,6 @@ export function App() {
       }
     }, 5_000);
     return () => {
-      unsubBackup();
-      unsubHard();
       window.clearInterval(timer);
     };
   }, [refresh, busyLabel, autoConnecting]);
@@ -222,6 +210,12 @@ export function App() {
     },
     [notifyError],
   );
+
+  const {
+    job: systemJob,
+    runJob: runSystemJob,
+    dismissJob: dismissSystemJob,
+  } = useSystemJob(runAction, notifySuccess);
 
   const standbySyncDismissKey =
     snapshot?.connection.standbySlotNeedsSync && snapshot.root.overview
@@ -437,13 +431,12 @@ export function App() {
                     <SystemBackupModule
                       snapshot={snapshot}
                       busyLabel={busyLabel}
-                      backupProgress={backupProgress}
-                      hardProgress={hardProgress}
+                      job={systemJob}
+                      onDismissJob={dismissSystemJob}
                       onRunAction={runAction}
+                      onRunJob={runSystemJob}
                       onRefresh={refresh}
                       onSnapshotChange={setSnapshot}
-                      onClearBackupProgress={() => setBackupProgress(null)}
-                      onClearHardProgress={() => setHardProgress(null)}
                       onNotice={notifySuccess}
                     />
                   )}

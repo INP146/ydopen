@@ -35,7 +35,7 @@
 
 1. **只读根分区保底**（随 `ModRecipe` `recipeRev = 1` 写入）：
    - `/usr/bin/ydopen-adbd`（`0755`，静态 ARMv7 ELF）；
-   - `/etc/ydopen/adb_keys`（可选，`0644`，派生魔改镜像时将 `$YDOPEN_HOME/adb/adbkey.pub` 写入一份只读保底，供 `/userdisk` 清空救援使用）。
+   - `/etc/ydopen/adb_keys`（必选，`0644`，拿不到公钥时中止制作；派生魔改镜像时将 `$YDOPEN_HOME/adb/adbkey.pub` 写入一份只读保底，供 `/userdisk` 清空救援使用）。
 2. **可写数据分区热更新**：
    - `/userdisk/ydopen/bin/ydopen-adbd`（随桌面端连接时与 `ydopen-agent` 一同按版本热更新，无需重刷系统槽）；
    - `/userdisk/ydopen/config/adb/adb_keys`（运行期可动态增删的已授权主机 RSA 公钥列表）。
@@ -77,4 +77,4 @@
    - 在 `usb.rs` 实现 `ydopen-adbd` 优先启动、进程识别、公钥列表管理 HTTP 接口与回退逻辑；
    - 在主机侧 `paths.ts` / `adbProvisioner.ts` 将 ADB 密钥收口至 `$YDOPEN_HOME/adb/`，桌面端连接后同步推送 `ydopen-adbd` 至 `/userdisk/ydopen/bin/` 并自动同步 `$YDOPEN_HOME/adb/adbkey.pub`（另在 UI 提供可选导入本机 `~/.android/adbkey.pub`）。
 3. **阶段 3（只读保底打入 `ModRecipe`）**：
-   - 在 `hardPersistenceService.ts` / `modRecipe.ts` 派生镜像时同步打入 `/usr/bin/ydopen-adbd` 与可选 `/etc/ydopen/adb_keys`，并补齐单测与 `4.61.2` 实机全链路验收。
+   - 在 `hardPersistenceService.ts` / `modRecipe.ts` 派生镜像时同步打入 `/usr/bin/ydopen-adbd` 与 `/etc/ydopen/adb_keys`，并补齐单测与 `4.61.2` 实机全链路验收。

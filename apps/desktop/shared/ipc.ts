@@ -278,6 +278,19 @@ export interface OtaPackageOfferSummary {
   sizeBytes: number;
 }
 
+/** `$YDOPEN_HOME/ota-packages/` 中由桌面端下载的更新包；目录本身是唯一来源，不另存索引。 */
+export interface LocalOtaPackage {
+  fileName: string;
+  filePath: string;
+  targetVersion: string;
+  /** 增量包要求的起始版本；全量包、未下完或包头无法读取时为 null */
+  baseVersion: string | null;
+  /** `partial` 为可续传的未完成下载，`invalid` 为包头无法读取或与文件名不符 */
+  state: 'ready' | 'partial' | 'invalid';
+  sizeBytes: number;
+  modifiedAt: string;
+}
+
 export interface OtaDownloadResult {
   packagePath: string;
   report: OtaInspectReport;
@@ -1022,6 +1035,7 @@ export interface AppSnapshot {
   backup: BackupVerificationResult | null;
   backups: BackupSummary[];
   derivedImages: DerivedImageManifest[];
+  otaPackages: LocalOtaPackage[];
   agent: AgentLiveSummary;
   miniapp: MiniappCompanionStatus;
   installedApps: InstalledMiniappSummary[];
@@ -1209,6 +1223,8 @@ export interface YdopenDesktopApi {
     baseBackupDir?: string;
   }): Promise<OtaDownloadResult>;
   cancelOtaDownload(): Promise<void>;
+  /** 删除一个已下载或未下完的更新包，只接受 `otaPackages` 中的文件名。 */
+  deleteOtaPackage(fileName: string): Promise<AppSnapshot>;
   onOtaDownloadProgress(listener: (event: OtaDownloadProgressEvent) => void): () => void;
   onOtaSynthesisProgress(listener: (event: OtaSynthesisProgressEvent) => void): () => void;
   onHardPersistenceProgress(listener: (event: HardPersistenceProgressEvent) => void): () => void;

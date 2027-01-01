@@ -231,6 +231,8 @@ function buildProbeStdout(params: {
   ].join('\n');
 }
 
+const SYNTHETIC_ADB_PUBLIC_KEY = `${'A'.repeat(700)} synthetic@ydopen`;
+
 describe('Golden-Stock derived image library, S98 crash fallback & dual-mode inactive slot flasher', () => {
   it('parses update_engine --misc=display A/B slot priority and CRC32 validity', () => {
     const sample = [
@@ -407,6 +409,7 @@ done
         serial: 'SYNTHETIC0000001',
         verifiedBackupDir: null,
         options: { rootPassword: 'synthetic-password' },
+        hostAdbPublicKeyLine: SYNTHETIC_ADB_PUBLIC_KEY,
       }),
     ).rejects.toThrow(/尚未完成或关联原厂全量母盘备份/);
 
@@ -418,6 +421,22 @@ done
       }),
     ).rejects.toThrow(/尚未关联原厂全量母盘备份目录/);
   });
+
+  it.each(['', '   ', 'not-a-key', `${'A'.repeat(200)}\nsecond-line`])(
+    'refuses to build an image without a valid rescue ADB key (%j) before touching the device',
+    async (hostAdbPublicKeyLine) => {
+      await expect(
+        buildDerivedModImage({
+          adb: {} as unknown as AdbClient,
+          serial: 'SYNTHETIC0000001',
+          goldenBackupDir: null,
+          imagesRootDir: path.join(os.tmpdir(), 'ydopen-unused-images'),
+          options: { rootPassword: 'synthetic-password' },
+          hostAdbPublicKeyLine,
+        }),
+      ).rejects.toThrow(/ADB 公钥缺失或格式无效/);
+    },
+  );
 
   it('derives a modded image purely from Golden Stock into $YDOPEN_HOME/images/ and reuses it for both switch-and-reboot and sync-standby-only without rebuilding', async () => {
     const fixture = createHomeFixture();
@@ -492,6 +511,7 @@ done
           rootPassword: 'synthetic-mod-password',
           label: '首发魔改镜像 #1',
         },
+        hostAdbPublicKeyLine: SYNTHETIC_ADB_PUBLIC_KEY,
         customDeviceBinsDir: binsDir,
       });
 
@@ -500,6 +520,14 @@ done
       expect(manifest.sha256).toBe(derivedSha);
       expect(manifest.label).toBe('首发魔改镜像 #1');
       expect(pushedDestinations).toContain('/userdisk/ydopen/stage/stock-base.erofs');
+      expect(pushedDestinations).toContain('/userdisk/ydopen/stage/rootfs/etc/ydopen/adb_keys');
+      expect(
+        shellCalls.some((cmd) =>
+          cmd.includes(
+            `grep -Fq '${SYNTHETIC_ADB_PUBLIC_KEY.split(' ')[0]}' "$STAGE/mnt/etc/ydopen/adb_keys"`,
+          ),
+        ),
+      ).toBe(true);
       expect(
         shellCalls.some((cmd) => cmd.includes('mount -t erofs -o ro /dev/mmcblk0p')),
       ).toBe(false);

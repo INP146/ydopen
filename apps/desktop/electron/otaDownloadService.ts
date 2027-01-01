@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import type {
+  LocalOtaPackage,
   OtaDownloadProgressEvent,
   OtaPackageOffer,
   OtaPackageOfferSummary,
@@ -232,6 +233,74 @@ function waitBeforeRetry(ms: number, signal?: AbortSignal): Promise<void> {
 }
 
 const activeDownloads = new Set<string>();
+
+const PACKAGE_FILE_PATTERN = /^(\d+\.\d+\.\d+)-[0-9a-f]{32}\.img(\.part)?$/;
+
+/** 界面每几秒刷新一次快照，包头只在文件变化后重新读取。 */
+const headerCache = new Map<string, { stamp: string; info: Pick<LocalOtaPackage, 'baseVersion' | 'state'> }>();
+
+function readPackageHeader(
+  filePath: string,
+  targetVersion: string,
+  stat: fs.Stats,
+): Pick<LocalOtaPackage, 'baseVersion' | 'state'> {
+  const stamp = `${stat.size}:${stat.mtimeMs}`;
+  const cached = headerCache.get(filePath);
+  if (cached?.stamp === stamp) {
+    return cached.info;
+  }
+  let info: Pick<LocalOtaPackage, 'baseVersion' | 'state'> = { baseVersion: null, state: 'invalid' };
+  try {
+    const pkg = inspectYdimgPackage(filePath);
+    if (pkg.targetVersion === targetVersion) {
+      info = { baseVersion: pkg.baseVersion, state: 'ready' };
+    }
+  } catch {
+    // 保留为 invalid，让用户能在界面上看到并删除
+  }
+  headerCache.set(filePath, { stamp, info });
+  return info;
+}
+
+/** 列出 `destDir` 中由 `downloadOtaPackage` 写入的更新包，最新的在前。 */
+export function listLocalOtaPackages(destDir: string): LocalOtaPackage[] {
+  if (!fs.existsSync(destDir)) {
+    return [];
+  }
+  const packages: LocalOtaPackage[] = [];
+  for (const fileName of fs.readdirSync(destDir)) {
+    const m = PACKAGE_FILE_PATTERN.exec(fileName);
+    if (!m) continue;
+    const filePath = path.join(destDir, fileName);
+    // 下载完成时 .part 会被改名，读取途中消失属正常
+    const stat = fs.lstatSync(filePath, { throwIfNoEntry: false });
+    if (!stat?.isFile()) continue;
+    const targetVersion = m[1]!;
+    packages.push({
+      fileName,
+      filePath,
+      targetVersion,
+      ...(m[2]
+        ? { baseVersion: null, state: 'partial' as const }
+        : readPackageHeader(filePath, targetVersion, stat)),
+      sizeBytes: stat.size,
+      modifiedAt: stat.mtime.toISOString(),
+    });
+  }
+  return packages.sort((a, b) => b.modifiedAt.localeCompare(a.modifiedAt));
+}
+
+export async function deleteLocalOtaPackage(destDir: string, fileName: string): Promise<void> {
+  if (!PACKAGE_FILE_PATTERN.test(fileName)) {
+    throw new Error('不是可删除的更新包文件');
+  }
+  const filePath = path.join(destDir, fileName);
+  if (activeDownloads.has(filePath.replace(/\.part$/, ''))) {
+    throw new Error('该更新包正在下载中，请先取消下载');
+  }
+  await fs.promises.rm(filePath, { force: true });
+  headerCache.delete(filePath);
+}
 
 /**
  * 把设备当次查询到的官方更新包下载到 `destDir`，返回核对过的本地路径。
