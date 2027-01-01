@@ -91,6 +91,7 @@ pub struct LoadAvgStatus {
 pub struct SystemStatusResponse {
     pub hardware_model: String,
     pub os_version: String,
+    pub build_time: Option<String>,
     pub active_slot: String,
     pub active_root_dev: String,
     pub inactive_slot: String,
@@ -99,6 +100,9 @@ pub struct SystemStatusResponse {
     pub inactive_slot_hardened: Option<bool>,
     pub inactive_slot_recipe_id: Option<String>,
     pub inactive_slot_recipe_rev: Option<u32>,
+    pub erofs_block_size: Option<u32>,
+    pub erofs_blocks: Option<u32>,
+    pub erofs_image_bytes: Option<u64>,
     pub ab_state: AbMiscState,
     pub memory: MemoryStatus,
     pub userdisk: DiskStatus,
@@ -243,17 +247,57 @@ pub fn active_slot_suffix() -> String {
     parse_cmdline().0
 }
 
-fn parse_os_version() -> String {
-    let text = fs::read_to_string("/Version").unwrap_or_default();
+fn parse_version_text(text: &str) -> (String, Option<String>) {
+    let mut os_version = String::from("unknown");
+    let mut build_time: Option<String> = None;
     for line in text.lines() {
-        if let Some(rest) = line.trim().strip_prefix("Version:") {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("Version:") {
             let ver = rest.trim();
             if !ver.is_empty() {
-                return ver.to_string();
+                os_version = ver.to_string();
+            }
+        } else if let Some(rest) = trimmed.strip_prefix("Build_Time:") {
+            let bt = rest.trim();
+            if !bt.is_empty() {
+                build_time = Some(bt.to_string());
             }
         }
     }
-    String::from("unknown")
+    (os_version, build_time)
+}
+
+fn parse_version_file() -> (String, Option<String>) {
+    let text = fs::read_to_string("/Version").unwrap_or_default();
+    parse_version_text(&text)
+}
+
+fn parse_erofs_superblock_bytes(sb: &[u8; 64]) -> Option<(u32, u32, u64)> {
+    let magic = u32::from_le_bytes([sb[0], sb[1], sb[2], sb[3]]);
+    if magic != EROFS_SUPER_MAGIC_V1 {
+        return None;
+    }
+    let blkszbits = sb[0x0c];
+    if !(9..=16).contains(&blkszbits) {
+        return None;
+    }
+    let block_size = 1u32 << blkszbits;
+    let blocks = u32::from_le_bytes([sb[0x24], sb[0x25], sb[0x26], sb[0x27]]);
+    if blocks == 0 {
+        return None;
+    }
+    Some((block_size, blocks, u64::from(blocks) * u64::from(block_size)))
+}
+
+fn read_erofs_image_stats(dev_path: &str) -> Option<(u32, u32, u64)> {
+    if !dev_path.starts_with("/dev/") {
+        return None;
+    }
+    let mut f = fs::File::open(dev_path).ok()?;
+    f.seek(SeekFrom::Start(EROFS_SUPER_OFFSET)).ok()?;
+    let mut sb = [0u8; 64];
+    f.read_exact(&mut sb).ok()?;
+    parse_erofs_superblock_bytes(&sb)
 }
 
 fn parse_update_engine_display(output: &str) -> AbMiscState {
@@ -631,7 +675,7 @@ fn probe_inactive_slot_readonly(inactive_root_dev: &str) -> InactiveSlotProbeInf
 pub fn get_system_status() -> SystemStatusResponse {
     let hardware_model =
         read_trimmed("/proc/device-tree/model").unwrap_or_else(|| String::from("Unknown"));
-    let os_version = parse_os_version();
+    let (os_version, build_time) = parse_version_file();
     let (active_slot, active_root_dev) = parse_cmdline();
     let (inactive_slot, inactive_root_dev) = match active_slot.as_str() {
         "_a" => (String::from("_b"), String::from("/dev/mmcblk0p13")),
@@ -639,9 +683,11 @@ pub fn get_system_status() -> SystemStatusResponse {
         _ => (String::from("unknown"), String::from("unknown")),
     };
     let inactive_probe = probe_inactive_slot_readonly(&inactive_root_dev);
+    let erofs_stats = read_erofs_image_stats(&active_root_dev);
     SystemStatusResponse {
         hardware_model,
         os_version,
+        build_time,
         active_slot,
         active_root_dev,
         inactive_slot,
@@ -650,6 +696,9 @@ pub fn get_system_status() -> SystemStatusResponse {
         inactive_slot_hardened: inactive_probe.hardened,
         inactive_slot_recipe_id: inactive_probe.recipe_id,
         inactive_slot_recipe_rev: inactive_probe.recipe_rev,
+        erofs_block_size: erofs_stats.map(|s| s.0),
+        erofs_blocks: erofs_stats.map(|s| s.1),
+        erofs_image_bytes: erofs_stats.map(|s| s.2),
         ab_state: read_ab_misc_state(),
         memory: read_memory_status(),
         userdisk: read_userdisk_status(),
@@ -844,5 +893,21 @@ cpu1 70 5 30 420 25 0 0 0 0 0
         assert_eq!(hardened.recipe_rev, Some(1));
 
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn parses_version_build_time_and_erofs_superblock_size() {
+        let (ver, bt) = parse_version_text("Version: 4.61.2\nBuild_Time: 2026-01-01 12:00:00\n");
+        assert_eq!(ver, "4.61.2");
+        assert_eq!(bt.as_deref(), Some("2026-01-01 12:00:00"));
+
+        let mut sb = [0u8; 64];
+        sb[0..4].copy_from_slice(&EROFS_SUPER_MAGIC_V1.to_le_bytes());
+        sb[0x0c] = 12; // 4096
+        sb[0x24..0x28].copy_from_slice(&1024u32.to_le_bytes());
+        assert_eq!(parse_erofs_superblock_bytes(&sb), Some((4096, 1024, 4_194_304)));
+
+        sb[0..4].copy_from_slice(&0u32.to_le_bytes());
+        assert_eq!(parse_erofs_superblock_bytes(&sb), None);
     }
 }

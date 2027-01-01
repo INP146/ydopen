@@ -396,10 +396,12 @@ function runtimePanel(snapshot: AppSnapshot): RuntimePanelData {
   }
 
   if (overview) {
-    rows.push(
-      { key: 'image', label: '系统镜像', value: formatBytes(overview.erofsImageBytes) },
-      { key: 'build', label: '固件构建', value: overview.buildTime ?? '—' },
-    );
+    if (overview.erofsImageBytes > 0) {
+      rows.push({ key: 'image', label: '系统镜像', value: formatBytes(overview.erofsImageBytes) });
+    }
+    if (overview.buildTime) {
+      rows.push({ key: 'build', label: '固件构建', value: overview.buildTime });
+    }
   }
 
   rows.push({

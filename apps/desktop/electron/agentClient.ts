@@ -229,6 +229,7 @@ export interface AgentAbMiscState {
 export interface AgentSystemStatus {
   hardwareModel: string;
   osVersion: string;
+  buildTime?: string | null;
   activeSlot: string;
   activeRootDev: string;
   inactiveSlot: string;
@@ -237,6 +238,9 @@ export interface AgentSystemStatus {
   inactiveSlotHardened?: boolean | null;
   inactiveSlotRecipeId?: string | null;
   inactiveSlotRecipeRev?: number | null;
+  erofsBlockSize?: number | null;
+  erofsBlocks?: number | null;
+  erofsImageBytes?: number | null;
   abState: AgentAbMiscState;
   memory: { totalKb: number; availableKb: number };
   userdisk: { totalBytes: number; freeBytes: number };
