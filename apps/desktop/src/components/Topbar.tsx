@@ -177,13 +177,13 @@ export function Topbar({
             <>
               <Tooltip>
                 <TooltipTrigger asChild>
-                  <div className="inline-flex h-7 items-center gap-2 rounded-md border border-sky-500/35 bg-sky-500/10 px-2.5 text-xs text-foreground shadow-2xs">
-                    <Wifi className="size-3.5 text-sky-600 dark:text-sky-400" />
+                  <div className="inline-flex h-7 items-center gap-2 rounded-md border border-border bg-card px-2.5 text-xs text-foreground shadow-2xs">
+                    <Wifi className="size-3.5 text-sky-500 dark:text-sky-400" />
                     <span className="font-medium text-foreground">
                       {modelLabel ? '有道词典笔 X8' : '无线词典笔'}
                     </span>
                     <span className="font-mono text-[11px] text-muted-foreground">
-                      {wirelessHost ? maskIp(wirelessHost, privacyMode) : maskSerial(selectedSerial, privacyMode)}
+                      {maskSerial(selectedSerial, privacyMode)}
                     </span>
                   </div>
                 </TooltipTrigger>
@@ -216,10 +216,7 @@ export function Topbar({
             <Tooltip>
               <TooltipTrigger asChild>
                 <div className="inline-flex h-7 items-center gap-2 rounded-md border border-border bg-card px-2.5 text-xs text-foreground shadow-2xs">
-                  <span className="relative flex size-2">
-                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-500 opacity-50 dark:bg-emerald-400" />
-                    <span className="relative inline-flex size-2 rounded-full bg-emerald-500 dark:bg-emerald-400" />
-                  </span>
+                  <Usb className="size-3.5 text-emerald-500 dark:text-emerald-400" />
                   <span className="font-medium text-foreground">
                     {modelLabel ? '有道词典笔 X8' : 'USB 词典笔'}
                   </span>
