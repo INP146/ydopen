@@ -262,7 +262,9 @@ fn boot_guard_holds_services_until_resumed() {
     let file = |id: &str| format!("{CONFIG}/services.d/{id}.json");
     fs::write(file("demo"), shell("exec sleep 300").to_string()).unwrap();
     fs::write(file("broken"), "{").unwrap();
-    let enabled = json!({ "schema": 1, "enabled": { "demo": true, "broken": true } });
+    fs::write(file("culprit"), shell("exec sleep 300").to_string()).unwrap();
+    let on = json!({ "demo": true, "broken": true, "culprit": true });
+    let enabled = json!({ "schema": 1, "enabled": on });
     fs::write(format!("{CONFIG}/services.json"), enabled.to_string()).unwrap();
     let boots = json!({ "schema": 1, "bootId": "earlier", "unstableBoots": 3, "paused": false });
     fs::write(BOOT_FILE, boots.to_string()).unwrap();
@@ -274,9 +276,12 @@ fn boot_guard_holds_services_until_resumed() {
     assert_eq!((&demo["state"], &demo["enabled"]), (&json!("stopped"), &json!(true)));
     assert_eq!(agent.call("POST", "/services/demo/action?action=start", "").0, 409);
 
+    // Turning a service off while paused keeps it off afterwards.
+    act(&agent, "culprit", "disable");
     let (status, list) = agent.call("POST", "/service-manager/resume", "");
     assert_eq!((status, &list["customPaused"]), (200, &Value::Null));
     wait_state(&agent, "demo", "running");
+    assert_eq!(get(&agent, "culprit")["state"], "stopped");
     assert!(Path::new(BOOT_FILE).exists(), "the resumed boot is guarded again");
     let broken = get(&agent, "broken");
     assert_eq!(broken["state"], "failed", "{broken}");

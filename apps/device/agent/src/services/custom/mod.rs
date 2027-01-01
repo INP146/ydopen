@@ -244,7 +244,9 @@ pub fn list() -> (Vec<ServiceStatus>, Option<PauseReason>) {
                 .iter()
                 .map(|(id, entry)| manager.status(id, entry, false))
                 .collect(),
-            manager.pause_reason(),
+            manager
+                .pause_reason()
+                .filter(|_| !manager.entries.is_empty()),
         ),
         None => (Vec::new(), None),
     }
@@ -322,7 +324,8 @@ pub fn delete(id: &str) -> Result<(), ApiError> {
     Ok(())
 }
 
-/// Lifts the boot guard. Services that should be running start right away.
+/// Lifts the boot guard and then does what the boot would have done: start what is set to start
+/// on boot. So a service disabled while paused stays off.
 pub fn resume() -> Result<(), ApiError> {
     let mut manager = lock_ready()?;
     if manager.fallback_agent {
@@ -330,6 +333,11 @@ pub fn resume() -> Result<(), ApiError> {
     }
     manager.guard.resume().map_err(|e| (500, e))?;
     logging::info(TAG, "已解除开机保护");
+    for (id, entry) in &manager.entries {
+        if matches!(entry.phase, Phase::Idle) {
+            super::set_active(id, super::is_enabled(id));
+        }
+    }
     manager.tick();
     WAKE.notify_all();
     Ok(())
