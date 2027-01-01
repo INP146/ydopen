@@ -13,7 +13,7 @@ import {
   type FlashTargetKey,
   type LibraryKey,
 } from './system/libraryModel.js';
-import { isActiveSlotSafe, resolveNextStep } from './system/nextStep.js';
+import { hasUsbControl, isActiveSlotSafe, nextStepForSnapshot } from './system/nextStep.js';
 import type { SystemActionProps } from './system/types.js';
 import { emptyUpgradeDraft, type UpgradeDraft } from './system/UpgradeGoldenView.js';
 import type { SystemJob } from './system/useSystemJob.js';
@@ -26,9 +26,7 @@ export interface SystemBackupModuleProps extends Omit<SystemActionProps, 'hasCon
 export function SystemBackupModule({ job, onDismissJob, ...props }: SystemBackupModuleProps) {
   const { snapshot, busyLabel, onRunAction, onRefresh, onNotice } = props;
   const overview = snapshot.root.overview;
-  const isWireless = snapshot.connection.transport === 'wireless';
-  const hasControl =
-    !isWireless && Boolean(snapshot.agent.reachable || snapshot.root.authenticated);
+  const hasControl = hasUsbControl(snapshot);
   const actions: SystemActionProps = { ...props, hasControl };
 
   const [library, setLibrary] = useState<LibraryState | null>(null);
@@ -44,13 +42,7 @@ export function SystemBackupModule({ job, onDismissJob, ...props }: SystemBackup
 
   const goldens = snapshot.backups.filter((b) => b.isGoldenStock);
   const flashTarget = resolveFlashTarget(chosenTarget, snapshot.backups, snapshot.derivedImages);
-  const nextStep = resolveNextStep({
-    overview,
-    isWireless,
-    hasControl,
-    goldenCount: goldens.length,
-    imageCount: snapshot.derivedImages.length,
-  });
+  const nextStep = nextStepForSnapshot(snapshot);
 
   const openLibrary = (view: LibraryView = { name: 'browse' }, selected: LibraryKey | null = null) =>
     setLibrary({ mode: 'manage', view, selected });

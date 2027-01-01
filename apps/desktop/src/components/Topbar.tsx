@@ -16,6 +16,7 @@ import type { AppSnapshot, ThemeMode } from '../../shared/ipc.js';
 import { maskIp, maskSerial } from '../lib/privacy.js';
 import { nextThemeMode } from '../lib/theme.js';
 import { cn } from '../lib/utils.js';
+import type { OverviewNotice } from '../modules/overview/notice.js';
 import { describeConnectionBadge, type ToolboxModuleKey } from '../navigation.js';
 import { Badge } from './ui/badge.js';
 import { Button } from './ui/button.js';
@@ -35,6 +36,8 @@ export interface TopbarProps {
   busyLabel: string | null;
   autoConnecting: boolean;
   showStandbySyncPrompt: boolean;
+  /** 当前页面已经显示的提示，顶栏不再重复 */
+  noticeOnPage: OverviewNotice['kind'] | null;
   onThemeModeChange: (mode: ThemeMode) => void;
   onTogglePrivacyMode: () => void;
   onRefresh: () => void;
@@ -63,6 +66,7 @@ export function Topbar({
   busyLabel,
   autoConnecting,
   showStandbySyncPrompt,
+  noticeOnPage,
   onThemeModeChange,
   onTogglePrivacyMode,
   onRefresh,
@@ -105,7 +109,7 @@ export function Topbar({
     >
       {/* Right: Sync Actions, Target Device Selector, Connection Status, Theme & Refresh */}
       <div className="app-no-drag flex shrink-0 items-center gap-2">
-        {snapshot?.connection.agentNeedsHotSync && (
+        {snapshot?.connection.agentNeedsHotSync && noticeOnPage !== 'agent-sync' && (
           <Tooltip>
             <TooltipTrigger asChild>
               <Button
@@ -147,7 +151,7 @@ export function Topbar({
           </Tooltip>
         )}
 
-        {showStandbySyncPrompt && (
+        {showStandbySyncPrompt && noticeOnPage !== 'standby-sync' && (
           <Tooltip>
             <TooltipTrigger asChild>
               <Button
