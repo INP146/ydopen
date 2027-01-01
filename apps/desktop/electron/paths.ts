@@ -43,6 +43,7 @@ export function resolveYdopenPaths(options: ResolvePathsOptions = {}): PathsSumm
     platformToolsDir: path.join(toolsDir, 'platform-tools'),
     backupsDir: path.join(homeDir, 'backups'),
     imagesDir: path.join(homeDir, 'images'),
+    otaPackagesDir: path.join(homeDir, 'ota-packages'),
     logsDir: path.join(homeDir, 'logs'),
     electronDir: path.join(homeDir, 'electron'),
   };
@@ -56,6 +57,7 @@ export function ensureYdopenDirs(paths: PathsSummary): void {
     paths.toolsDir,
     paths.backupsDir,
     paths.imagesDir,
+    paths.otaPackagesDir,
     paths.logsDir,
     paths.electronDir,
   ]) {

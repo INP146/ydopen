@@ -48,6 +48,7 @@ describe('resolveYdopenPaths', () => {
         paths.toolsDir,
         paths.backupsDir,
         paths.imagesDir,
+        paths.otaPackagesDir,
         paths.logsDir,
         paths.electronDir,
       ]) {

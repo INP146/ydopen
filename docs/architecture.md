@@ -274,6 +274,7 @@ flowchart LR
 │   └── mod-4.61.0-gen1-r1-20261227-223000/
 │       ├── image-manifest.json  # 记录 baseBackupId, recipeId, recipeRev, bakedAgentVersion, label, sha256
 │       └── system.erofs         # 已打包校验完成的 EROFS 镜像，可随时直刷 A 槽或同步 B 槽
+├── ota-packages/                # 从官方地址下载并核对过的更新包（.part 为未完成的续传文件），可随时删除重下
 ├── logs/                        # 桌面端运行与刷机操作详细日志
 └── electron/                    # Electron userData（含媒体磁盘缓存与可重建的界面 localStorage）
 ```

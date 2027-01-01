@@ -14,6 +14,7 @@ export interface PathsSummary {
   platformToolsDir: string;
   backupsDir: string;
   imagesDir: string;
+  otaPackagesDir: string;
   logsDir: string;
   electronDir: string;
 }
@@ -258,6 +259,27 @@ export interface OtaInspectReport {
   targetVersion: string | null;
   packages: OtaPackageSummary[];
   checks: OtaAuditCheckSummary[];
+}
+
+/** 设备原厂 `ota_mgr` 当次 `chk_ver` 返回的更新信息；地址只用于当次下载，不落盘、不写日志。 */
+export interface OtaPackageOffer {
+  targetVersion: string;
+  url: string;
+  sizeBytes: number;
+  md5: string;
+}
+
+/** 下载前展示给用户确认的摘要。 */
+export interface OtaPackageOfferSummary {
+  targetVersion: string;
+  host: string;
+  sizeBytes: number;
+}
+
+export interface OtaDownloadProgressEvent {
+  phase: 'downloading' | 'verifying' | 'completed';
+  receivedBytes: number;
+  totalBytes: number;
 }
 
 export interface OtaSynthesisProgressEvent {

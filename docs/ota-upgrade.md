@@ -2,7 +2,7 @@
 
 本文记录基于有道 X8（`YDPX8-1 CHN PLUS`）实机固件调研得到的原厂 OTA 架构与包格式，并定义 Ydopen 面向开源合规与防脆演进的**「官方固件离线核验与平滑升级」**工作流设计方案。
 
-> **状态说明**：离线核验、主机侧 `ydopen-hpatchz` 合成新版原厂母盘、闲置槽 `boot_<inactive>` 受控同步门禁、CLI（`ydopen ota inspect / synthesize`）与桌面端「系统与备份」升级面板均已落地；可选的「设备查版本 + 电脑下载」在线取包尚未实现（原厂 `start_dl` 会直接刷写闲置槽，不可用于取包，见第 1.2 节）。各官方版本的实测兼容性矩阵与逐版本文件变更详见 [docs/firmware-compatibility.md](firmware-compatibility.md)，原厂底座与 A/B 槽安全红线详见 [docs/overview.md](overview.md) 与 [docs/architecture.md](architecture.md)。
+> **状态说明**：离线核验、主机侧 `ydopen-hpatchz` 合成新版原厂母盘、闲置槽 `boot_<inactive>` 受控同步门禁、CLI（`ydopen ota inspect / synthesize`）与桌面端「系统与备份」升级面板均已落地；可选的「设备查版本 + 电脑下载」在线取包只完成了电脑端下载与核验，笔端查版本尚未实现（原厂 `start_dl` 会直接刷写闲置槽，不可用于取包，见第 1.2 节）。各官方版本的实测兼容性矩阵与逐版本文件变更详见 [docs/firmware-compatibility.md](firmware-compatibility.md)，原厂底座与 A/B 槽安全红线详见 [docs/overview.md](overview.md) 与 [docs/architecture.md](architecture.md)。
 
 ---
 
@@ -69,7 +69,7 @@
    - Ydopen 定位为**「离线固件包核验与安全升级助手」**，桌面端不自行查询更新，也不实现厂商云端协议；
    - 仅支持两类输入：
      - **本地导入 `.img`（核心主干）**：由用户自行准备官方更新包（支持按版本顺序多选连续增量包）；
-     - **设备查版本 + 电脑下载（可选，未实现）**：仅在用户显式触发时，由词典笔自身的 `/usr/bin/ota_mgr` 执行 `init → chk_ver`，桌面端在用户确认后下载**当次返回**的地址。绝不发送 `start_dl`；
+     - **设备查版本 + 电脑下载（可选，进度见第 4.3 节）**：仅在用户显式触发时，由词典笔自身的 `/usr/bin/ota_mgr` 执行 `init → chk_ver`，桌面端在用户确认后下载**当次返回**的地址。绝不发送 `start_dl`；
    - 包地址只用于当次下载，不写入仓库、日志或 `backup-manifest.json`，也不提供分享或转发入口。
 3. **离线核验先行，Fail-Closed 安全拦截**
    - 离线拆包、安全审计与新母盘合成全程仅读写电脑端 `$YDOPEN_HOME`，零设备副作用；
@@ -137,17 +137,18 @@ flowchart LR
   1. 校验源原厂母盘必须为已通过 SHA-256 校验的 `golden-stock`；
   2. 依次调用 `ydopen-hpatchz` 对 `system.erofs` 应用差分补丁（或校验全量载荷），每跳均核对输出文件长度与 EROFS superblock（`magic = 0xe0f5e1e2`、`blocks × blockSize === 文件长度`）；
   3. 结果落盘为一份全新的原厂母盘备份目录（`$YDOPEN_HOME/backups/stock-<targetVersion>-ota-<timestamp>/`），包含纯净新版 `rootfs.erofs`、最新提取的 `boot.emmc`（如有）及完整 `backup-manifest.json`（附 `otaSource` 溯源字段，原母盘一字不改）。
-- **在线取包适配（可选，未实现）**：
+- **在线取包适配（可选，电脑下载已实现，笔端查版本未实现）**：
   - **笔端查版本（`ydopen-agent`）**：
     1. 确认 `ota_mgr` / `ota_download` 均未运行，且 `/tmp/install.img`、`/tmp/install_ota` 不存在，否则中止；
     2. 备份 `/userdata/cfg/ota_shm_data`，并在 tmpfs 中把 `/tmp/install.img` 占为目录、`/tmp/install_ota` 占为普通文件，使其他原厂进程即便发送 `start_dl` 也无法解包、挂载和执行安装器；
     3. 按 `runOtaMgr` 补齐 `/var/` 证书与日志配置，带 `SLOT` 环境变量限时拉起 `ota_mgr`，只发送 `init` 与 `chk_ver`；
     4. 取得结果、超时或出错后停止自己拉起的进程，确认安装器未运行后再还原状态文件并移除占位与临时文件；Agent 重启后也要完成同样的清理；
     5. 只向桌面端返回版本、说明、地址、大小与 MD5；`ota_mgr` 原始日志含产品密钥，不得落盘或回传。
-  - **电脑下载（`otaUpgradeService.ts`）**：
-    1. 强制 HTTPS（含重定向）与证书校验，下载前展示域名、版本和大小，由用户确认；
-    2. 以 `Range` 断点续传到 `$YDOPEN_HOME` 下的临时文件，核对大小与 MD5 后再改名；MD5 只证明下载完整，不代表来源可信；
-    3. 下载结果与本地导入走同一条 `auditOtaPackage` 核验与合成流水线，不设捷径。
+  - **电脑下载（`otaDownloadService.ts`，已实现，待笔端查版本接入后开放 CLI 与界面入口）**：
+    1. 更新信息按不可信输入校验：仅接受 HTTPS 公网域名，拒绝登录凭据、IP 与本机地址；`NODE_TLS_REJECT_UNAUTHORIZED=0` 时拒绝下载；
+    2. 下载前展示域名、版本和大小，由用户确认；实际域名须与确认的一致，重定向到其他域名或降级到 HTTP 一律中止；
+    3. 以 `Range` 断点续传到 `$YDOPEN_HOME/ota-packages/<版本>-<MD5>.img.part`，核对大小、MD5 与包头版本后再改名，不一致则删除；MD5 只证明下载完整，不代表来源可信；
+    4. 下载结果与本地导入走同一条 `auditOtaPackageChain` 核验与合成流水线，不设捷径。
   - **已验证**：`4.61.0` 真机 `init → chk_ver` 无更新分支与现场还原；设备留存的旧包地址可从电脑经证书校验直接分段读取（`206`），包头为 `YDIH` / `YDII`。
   - **待验证**：服务端推送新版本时的 `status: "2"` 分支、新地址的有效期，以及 `4.61.1+` 的 `ota_mgr`（二进制已更新）是否行为一致。
 

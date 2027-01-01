@@ -10,7 +10,7 @@
 
 - `apps/desktop/`：Electron 全栈桌面应用（`@ydopen/desktop` workspace）。测试文件 `*.test.ts` 放在被测文件旁边。
   - `electron/`：主进程后端与无头 CLI（类型检查走 `tsconfig.main.json`，Node 环境、无 DOM）。
-    - `paths.ts`：电脑端唯一路径事实来源，从 `YDOPEN_HOME`（默认 `~/.ydopen`）算出配置、ADB/SSH 托管密钥（`adb/`、`ssh/`）、工具、备份（`backups/`）、派生镜像库（`images/`）、日志与 `electron/`（`userData`）目录。
+    - `paths.ts`：电脑端唯一路径事实来源，从 `YDOPEN_HOME`（默认 `~/.ydopen`）算出配置、ADB/SSH 托管密钥（`adb/`、`ssh/`）、工具、备份（`backups/`）、派生镜像库（`images/`）、在线取包（`ota-packages/`）、日志与 `electron/`（`userData`）目录。
     - `main.ts`：Electron 主进程入口与 IPC 注册；未打包运行时强制要求已设置 `YDOPEN_HOME`，在 `app.whenReady()` 前把 `userData` 收口到 `$YDOPEN_HOME/electron`，并负责自定义媒体协议（`ydopen-photo://`、`ydopen-audio://` 及其本地缓存）、独立悬浮实机模拟器窗口管理与 `nativeTheme` 主题同步。`preload.ts`：向渲染进程暴露类型安全的 `window.ydopen`。
     - `cli.ts`：`ydopen` 命令行入口（`npm run ydopen -- <子命令>`），直接调用 `DesktopBackend`，供无头自动化验证与脚本使用。
     - `desktopBackend.ts`：桌面端业务编排门面，串联 ADB 工具准备、设备选择、ADB root / `ydopen-adbd` 维护通道校验、分区备份、闲置槽刷写/恢复、Agent 控制与配套 miniapp 管理。
@@ -20,6 +20,7 @@
     - `deviceProbe.ts`：免 root `adb pull` 前置身份探路（`/Version`、`/proc/device-tree/model`、`/etc/ydopen-release`）、接入状态分类 `classifyDeviceConnectionMode`（区分原厂 ADB root 与 `ydopen-adbd` root 维护通道），以及 root 态探测 `/proc/cmdline` 分区布局、EROFS superblock 实际镜像长度与 `misc` 分区的 A/B 槽启动状态。
     - `partitionSafety.ts`：刷机安全红线的代码级门禁（禁止危险 shell 命令、只允许写入经校验的对侧闲置系统槽）。
     - `backupService.ts`：支持任意时刻自选范围导出（12 个引导/参数分区、活动/对侧系统槽 EROFS、`userdata.tar.gz` 快照与可选 `fsfreeze` 原始镜像），双侧 SHA-256 核对生成 `backup-manifest.json`，并对原厂全量母盘实施防删保护。
+    - `otaDownloadService.ts`：在线取包的电脑端下载（强制 HTTPS 与证书校验、域名确认、断点续传、大小 / MD5 / 包头版本核对），下载后交给 `otaUpgradeService.ts` 走与本地导入相同的离线核验。
     - `hardPersistenceService.ts`：从原厂全量母盘纯净派生魔改系统镜像落盘 `$YDOPEN_HOME/images/<id>/`（`system.erofs` + `image-manifest.json`），以及任选镜像（魔改版或原厂母盘）刷入闲置槽（清页缓存物理回读 SHA-256 校验，支持「切槽重启」与「仅同步备用槽不切槽」两种模式）与 `ydopen-agent` 秒级热更新。`modRecipe.ts`：`cv1813-x8-gen1` 极简只读配方定义、母盘硬件/OS 版本范围与文件结构锚点自检、`/etc/ydopen-release` 解析。`initTemplates.ts`：打入只读槽的唯一开机跳板 `S98ydopen-agent`（含秒崩回退检测）与 `/etc/ydopen-release` 模板。`sha512Crypt.ts`：主机侧纯 Node 计算 glibc `$6$` root 密码哈希（明文密码不过 ADB）。
     - `deviceBinaries.ts`：定位并校验 `mkfs.erofs` 与 `ydopen-agent`（核对 32-bit ARM ELF 头，兼容 `tsx`、编译后 `out/main` 与打包后 `process.resourcesPath`）。
     - `agentClient.ts`：通过 `adb forward` 或本地转发端口（`forLocalPort`，用于无线 SSH 隧道）访问设备 `127.0.0.1:19461` 的 `ydopen-agent` HTTP 接口。`sshTunnelService.ts`：托管 `$YDOPEN_HOME/ssh/tunnel_ed25519` 专用 Ed25519 密钥、固定设备主机公钥防 MITM，并基于纯 JS `ssh2` 建立 OpenSSH 本地端口转发隧道。`wirelessDiscovery.ts`：被动监听局域网 UDP `19462` 发现信标并按固定主机公钥自动匹配已配对设备与最新 IP。

@@ -39,7 +39,9 @@ import {
   type LocalSshPublicKey,
   type MiniappCompanionStatus,
   type MiniappGuardControlAction,
+  type OtaDownloadProgressEvent,
   type OtaInspectReport,
+  type OtaPackageOffer,
   type OtaSynthesisProgressEvent,
   type OtaSynthesisResult,
   type PairedWirelessDevice,
@@ -88,6 +90,7 @@ import {
   runSelectableBackup,
   verifyBackupDirectory,
 } from './backupService.js';
+import { downloadOtaPackage } from './otaDownloadService.js';
 import {
   inspectLocalOtaPackages,
   synthesizeOtaGoldenStockBackup,
@@ -2564,6 +2567,27 @@ export class DesktopBackend {
       packagePaths,
       baseBackupDir: resolvedBaseDir,
     });
+  }
+
+  /** 下载设备当次返回的官方更新包，并走与本地导入相同的离线核验。 */
+  async downloadAndInspectOtaPackage(
+    params: {
+      offer: OtaPackageOffer;
+      confirmedHost: string;
+      baseBackupDir?: string;
+      signal?: AbortSignal;
+    },
+    onProgress?: (event: OtaDownloadProgressEvent) => void,
+  ): Promise<{ packagePath: string; report: OtaInspectReport }> {
+    const packagePath = await downloadOtaPackage({
+      offer: params.offer,
+      confirmedHost: params.confirmedHost,
+      destDir: this.paths.otaPackagesDir,
+      signal: params.signal,
+      onProgress,
+    });
+    const report = await this.inspectOtaPackages([packagePath], params.baseBackupDir);
+    return { packagePath, report };
   }
 
   async synthesizeOtaGoldenStock(
