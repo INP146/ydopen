@@ -124,7 +124,6 @@ export function ServiceRow({
                 type="button"
                 variant="outline"
                 size="sm"
-                className="min-w-[68px]"
                 disabled={disabled}
                 onClick={() => onAction('stop')}
               >
@@ -136,7 +135,6 @@ export function ServiceRow({
                 type="button"
                 variant="outline"
                 size="sm"
-                className="min-w-[68px]"
                 disabled={disabled || startBlocked}
                 onClick={() => onAction('start')}
               >
