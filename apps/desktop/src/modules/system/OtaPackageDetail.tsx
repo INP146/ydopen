@@ -1,7 +1,17 @@
 import { FolderOpen } from 'lucide-react';
+import { useState } from 'react';
 import type { LocalOtaPackage } from '../../../shared/ipc.js';
 import { desktopApi, formatBytes } from '../../api.js';
 import { Button } from '../../components/ui/button.js';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '../../components/ui/select.js';
+import { maskBackupId } from '../../lib/privacy.js';
+import { usePrivacy } from '../../lib/privacyContext.js';
 import { DeleteButton, Fields } from './LibraryDetail.js';
 import { canUpgradeWith } from './libraryModel.js';
 import type { SystemActionProps } from './types.js';
@@ -27,8 +37,13 @@ export function OtaPackageDetail({
   pkg: LocalOtaPackage;
   onUse: (pkg: LocalOtaPackage, goldenDir: string) => void;
 }) {
+  const { privacyMode, knownSerials } = usePrivacy();
   const busy = Boolean(busyLabel);
-  const golden = snapshot.backups.find((b) => canUpgradeWith(pkg, b));
+  const compatibleGoldens = snapshot.backups.filter((b) => canUpgradeWith(pkg, b));
+  const [pickedGoldenDir, setPickedGoldenDir] = useState<string>('');
+  const selectedGolden =
+    compatibleGoldens.find((b) => b.backupDir === pickedGoldenDir) ?? compatibleGoldens[0] ?? null;
+
   const alreadyUpgraded = snapshot.backups.some(
     (b) => b.isGoldenStock && b.osVersion === pkg.targetVersion,
   );
@@ -40,7 +55,7 @@ export function OtaPackageDetail({
     note = '无法读取这个文件。请删除后重新下载。';
   } else if (alreadyUpgraded) {
     note = `已经有 ${pkg.targetVersion} 的母盘，这个包可以删除。`;
-  } else if (!golden) {
+  } else if (!selectedGolden) {
     note = pkg.baseVersion
       ? `需要 ${pkg.baseVersion} 的原厂母盘才能使用这个包。`
       : '需要先有一份原厂母盘才能使用这个包。';
@@ -49,7 +64,7 @@ export function OtaPackageDetail({
   }
 
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex flex-col gap-3.5">
       <h3 className="text-sm font-semibold text-foreground">官方 {pkg.targetVersion} 更新包</h3>
       <Fields
         rows={[
@@ -65,19 +80,54 @@ export function OtaPackageDetail({
         ]}
       />
       <p className="text-xs leading-relaxed text-muted-foreground">{note}</p>
-      {pkg.state === 'ready' && golden && (
-        <div>
-          <Button
-            type="button"
-            size="sm"
-            variant={alreadyUpgraded ? 'outline' : 'default'}
-            disabled={busy}
-            onClick={() => onUse(pkg, golden.backupDir)}
-          >
-            用它升级母盘…
-          </Button>
+
+      {pkg.state === 'ready' && selectedGolden && (
+        <div className="flex flex-col gap-2 rounded-lg border border-border/70 bg-muted/15 p-3">
+          <div className="flex flex-col gap-1.5">
+            <span className="text-[11px] font-medium text-muted-foreground">基准原厂母盘</span>
+            {compatibleGoldens.length > 1 ? (
+              <Select
+                value={selectedGolden.backupDir}
+                onValueChange={setPickedGoldenDir}
+                disabled={busy}
+              >
+                <SelectTrigger className="h-8 text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {compatibleGoldens.map((g) => (
+                    <SelectItem key={g.backupDir} value={g.backupDir} className="text-xs">
+                      {maskBackupId(g.label || g.backupId, privacyMode, knownSerials)}（OS{' '}
+                      {g.osVersion}）
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            ) : (
+              <span className="truncate font-mono text-xs text-foreground">
+                {maskBackupId(
+                  selectedGolden.label || selectedGolden.backupId,
+                  privacyMode,
+                  knownSerials,
+                )}{' '}
+                <span className="text-muted-foreground">（OS {selectedGolden.osVersion}）</span>
+              </span>
+            )}
+          </div>
+          <div>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={busy}
+              onClick={() => onUse(pkg, selectedGolden.backupDir)}
+            >
+              用它升级所选母盘…
+            </Button>
+          </div>
         </div>
       )}
+
       <div className="-ml-2.5 flex flex-wrap items-center gap-1">
         <Button
           type="button"

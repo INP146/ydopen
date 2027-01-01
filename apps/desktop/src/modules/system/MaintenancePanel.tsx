@@ -14,7 +14,7 @@ import {
   AlertDialogTrigger,
 } from '../../components/ui/alert-dialog.js';
 import { Button } from '../../components/ui/button.js';
-import { Card, CardContent } from '../../components/ui/card.js';
+import { Card } from '../../components/ui/card.js';
 import {
   Collapsible,
   CollapsibleContent,
@@ -33,12 +33,12 @@ function MaintenanceRow({
   children?: ReactNode;
 }) {
   return (
-    <div className="flex items-center justify-between gap-6 py-2">
-      <div className="min-w-0">
-        <div className="text-xs font-semibold text-foreground">{title}</div>
-        <div className="text-[11.5px] leading-relaxed text-muted-foreground">{detail}</div>
+    <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2.5 px-5 py-3.5 transition-colors hover:bg-muted/20">
+      <div className="flex min-w-0 flex-1 flex-col gap-1">
+        <div className="text-[13px] font-semibold text-foreground">{title}</div>
+        <div className="text-xs leading-relaxed text-muted-foreground">{detail}</div>
       </div>
-      {children && <div className="flex shrink-0 items-center gap-2">{children}</div>}
+      {children && <div className="flex shrink-0 items-center gap-1.5">{children}</div>}
     </div>
   );
 }
@@ -61,21 +61,23 @@ export function MaintenancePanel({
 
   return (
     <Collapsible open={open} onOpenChange={setOpen}>
-      <Card>
+      <Card className="overflow-hidden">
         <CollapsibleTrigger asChild>
           <button
             type="button"
-            className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-xl px-4 py-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+            className="flex w-full cursor-pointer items-center justify-between gap-3 px-5 py-3.5 text-left outline-none transition-colors hover:bg-muted/20 focus-visible:ring-2 focus-visible:ring-ring/50"
           >
-            <div>
-              <div className="text-[13.5px] font-semibold text-foreground">维护</div>
-              <div className="text-xs text-muted-foreground">
-                启动记录、替换 Agent、手动切换系统槽
-              </div>
+            <div className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+              <span className="text-[14px] font-semibold tracking-tight text-foreground">
+                底层维护
+              </span>
+              <span className="text-xs text-muted-foreground">
+                启动记录、热更新 Agent、手动切换系统槽
+              </span>
             </div>
             <ChevronDown
               className={cn(
-                'size-4 text-muted-foreground transition-transform duration-200',
+                'size-4 shrink-0 text-muted-foreground transition-transform duration-200',
                 open && 'rotate-180',
               )}
             />
@@ -83,25 +85,28 @@ export function MaintenancePanel({
         </CollapsibleTrigger>
 
         <CollapsibleContent>
-          <CardContent className="divide-y divide-border/70 border-t border-border/70 px-4 pb-1">
+          <div className="divide-y divide-border/70 border-t border-border/70">
             {overview && (
               <MaintenanceRow
                 title="启动记录（misc）"
                 detail={
-                  <div className="font-mono text-[11px]">
+                  <div className="mt-0.5 flex flex-wrap items-center gap-1.5 font-mono text-[11px] tabular-nums">
                     {(['slotA', 'slotB'] as const).map((key) => {
                       const entry = overview.abState[key];
                       return (
-                        <div key={key}>
-                          {key === 'slotA' ? '_a' : '_b'} priority={entry.priority} tries=
-                          {entry.triesRemaining} successful={entry.successfulBoot}
-                        </div>
+                        <span
+                          key={key}
+                          className="rounded border border-border/70 bg-muted/40 px-2 py-0.5 text-foreground/85"
+                        >
+                          {key === 'slotA' ? '_a' : '_b'} p={entry.priority} t=
+                          {entry.triesRemaining} ok={entry.successfulBoot}
+                        </span>
                       );
                     })}
-                    <div>
-                      last_boot={overview.abState.lastBoot ?? 'null'} crc=
-                      {overview.abState.crcValid ? '有效' : '未初始化或不一致'}
-                    </div>
+                    <span className="rounded border border-border/70 bg-muted/40 px-2 py-0.5 text-muted-foreground">
+                      last_boot={overview.abState.lastBoot ?? 'null'} · crc=
+                      {overview.abState.crcValid ? '有效' : '未初始化'}
+                    </span>
                   </div>
                 }
               >
@@ -125,8 +130,8 @@ export function MaintenancePanel({
             )}
 
             <MaintenanceRow
-              title="替换 ydopen-agent"
-              detail="写入可写分区并立即重启 Agent，系统槽不受影响。"
+              title="热更新 ydopen-agent"
+              detail="写入可写分区并立即重启守护进程，不触碰只读系统槽。"
             >
               <Button
                 type="button"
@@ -160,8 +165,8 @@ export function MaintenancePanel({
             </MaintenanceRow>
 
             <MaintenanceRow
-              title="切换到备用槽"
-              detail="不写入镜像，直接重启进入备用槽现有的系统。"
+              title="手动切换到备用槽"
+              detail="不写入新镜像，直接重启进入备用槽现有的系统。"
             >
               <AlertDialog>
                 <AlertDialogTrigger asChild>
@@ -192,7 +197,7 @@ export function MaintenancePanel({
                 </AlertDialogContent>
               </AlertDialog>
             </MaintenanceRow>
-          </CardContent>
+          </div>
         </CollapsibleContent>
       </Card>
     </Collapsible>

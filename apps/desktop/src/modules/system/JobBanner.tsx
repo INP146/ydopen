@@ -24,10 +24,10 @@ export function JobBanner({
     <div
       role={failed ? 'alert' : 'status'}
       className={cn(
-        'flex flex-col gap-2 rounded-xl border px-4 py-3 text-xs',
-        running && 'border-border bg-card',
+        'flex flex-col gap-2.5 rounded-xl border px-5 py-3.5 text-xs',
+        running && 'border-border/80 bg-card',
         failed && 'border-red-500/35 bg-red-500/[0.08]',
-        job.status === 'done' && 'border-emerald-500/30 bg-emerald-500/[0.08]',
+        job.status === 'done' && 'border-emerald-500/30 bg-emerald-500/[0.07]',
       )}
     >
       <div className="flex items-start gap-2.5">
@@ -43,7 +43,7 @@ export function JobBanner({
             {job.label}
             {failed ? '未完成' : job.status === 'done' ? '已完成' : ''}
           </div>
-          <div className="leading-relaxed break-words text-muted-foreground">
+          <div className="mt-0.5 leading-relaxed break-words text-muted-foreground">
             {job.message}
             {running && hint && <span className="ml-1">{hint}</span>}
           </div>
@@ -65,8 +65,14 @@ export function JobBanner({
         )}
         {!running && action}
         {!running && (
-          <Button type="button" variant="ghost" size="xs" aria-label="关闭提示" onClick={onDismiss}>
-            <X />
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label="关闭提示"
+            onClick={onDismiss}
+          >
+            <X className="size-3.5" />
           </Button>
         )}
       </div>
