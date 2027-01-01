@@ -63,10 +63,12 @@ interface CopyHelper {
 function OverviewCardFrame({
   panel,
   onNavigate,
+  headerRight,
   children,
 }: {
   panel: OverviewPanel;
   onNavigate: (moduleKey: ToolboxModuleKey) => void;
+  headerRight?: ReactNode;
   children: ReactNode;
 }) {
   const Icon = PANEL_ICON[panel.kind];
@@ -92,6 +94,8 @@ function OverviewCardFrame({
               {panel.alert.text}
             </Badge>
           )}
+
+          {headerRight}
 
           <button
             type="button"
@@ -405,26 +409,22 @@ function AccessCardBody({
 }) {
   return (
     <div className="flex flex-1 flex-col gap-2.5">
-      {/* 连接通道与配对状态 */}
-      <div className="flex flex-wrap items-center gap-1.5">
-        {panel.connected ? (
-          <>
-            <Badge variant={panel.transport === 'wireless' ? 'info' : 'secondary'}>
-              {panel.transport === 'wireless' ? (
-                <Wifi className="size-3" />
-              ) : (
-                <Usb className="size-3" />
-              )}
-              {panel.transport === 'wireless' ? '无线 SSH 隧道' : 'USB 直连'}
-            </Badge>
-            <Badge variant={panel.pairedCurrent ? 'success' : 'outline'}>
-              {panel.pairedCurrent ? '已无线配对' : '未无线配对'}
-            </Badge>
-          </>
-        ) : (
-          <Badge variant="secondary">已配对无线设备 {panel.pairedCount} 台</Badge>
-        )}
-      </div>
+      {/* 在线时的连接通道与配对状态 */}
+      {panel.connected && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Badge variant={panel.transport === 'wireless' ? 'info' : 'secondary'}>
+            {panel.transport === 'wireless' ? (
+              <Wifi className="size-3" />
+            ) : (
+              <Usb className="size-3" />
+            )}
+            {panel.transport === 'wireless' ? '无线 SSH 隧道' : 'USB 直连'}
+          </Badge>
+          <Badge variant={panel.pairedCurrent ? 'success' : 'outline'}>
+            {panel.pairedCurrent ? '已无线配对' : '未无线配对'}
+          </Badge>
+        </div>
+      )}
 
       {/* Wi-Fi IP 与主机指纹（可一键复制） */}
       {panel.hasAccessInfo ? (
@@ -490,7 +490,7 @@ function AccessCardBody({
           )}
         </div>
       ) : (
-        <div className="flex flex-1 items-center rounded-lg border border-dashed border-border/60 bg-muted/20 px-3 py-3 text-xs text-muted-foreground">
+        <div className="flex flex-1 items-center justify-center rounded-lg border border-dashed border-border/60 bg-muted/20 px-3 py-3 text-center text-xs text-muted-foreground">
           {panel.connected
             ? '需 ydopen-agent 在线以读取局域网与公钥状态'
             : '连接词典笔后显示 Wi-Fi 与授权详情'}
@@ -596,7 +596,18 @@ export function PanelGrid({
     <div className="@container">
       <div className="grid grid-cols-1 gap-3.5 @min-[600px]:grid-cols-2 @min-[960px]:grid-cols-3">
         {panels.map((panel) => (
-          <OverviewCardFrame key={panel.key} panel={panel} onNavigate={onNavigate}>
+          <OverviewCardFrame
+            key={panel.key}
+            panel={panel}
+            onNavigate={onNavigate}
+            headerRight={
+              panel.kind === 'access' && !panel.connected ? (
+                <Badge variant="secondary" className="h-5 shrink-0 px-1.5 text-[10.5px]">
+                  已配对 {panel.pairedCount} 台
+                </Badge>
+              ) : undefined
+            }
+          >
             {renderBody(panel)}
           </OverviewCardFrame>
         ))}
