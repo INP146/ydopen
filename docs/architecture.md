@@ -125,7 +125,7 @@ Ydopen 由三个运行在不同环境的组件构成：**桌面端（`Desktop Ap
 
 既然只读分区已内置 `/usr/bin/ydopen-agent` 作为保底二进制，原本独立放在 `/etc/init.d/S98ydopen-sshd` 与 `/etc/ydopen/sshd_config.fallback` 的 OpenSSH 自启和救援逻辑全部收归 `ydopen-agent` 内部统一接管。
 
-收口后，**魔改配方（`ModRecipe`，当前 `cv1813-x8-gen1` `recipeRev = 1`）对只读根文件系统 `/` 的修改压缩到极致（6 项必选 + 1 项默认保底公钥）**：
+收口后，**魔改配方（`ModRecipe`，当前 `cv1813-x8-gen1` `recipeRev = 1`）对只读根文件系统 `/` 的修改压缩到极致（7 项必选）**：
 
 1. **`/etc/shadow`**：写入主机侧计算的 glibc SHA-512（`$6$`）`root` 密码哈希（`0600`）；
 2. **`/usr/bin/runOtaMgr` → `/usr/bin/runOtaMgr.orig`**：重命名屏蔽原厂后台静默 OTA（使 `S50launcher` 直接跳过 `guardian_run`，零残留进程）；
@@ -133,7 +133,7 @@ Ydopen 由三个运行在不同环境的组件构成：**桌面端（`Desktop Ap
 4. **`/usr/bin/ydopen-agent` + `/etc/init.d/S98ydopen-agent`**：内置只读保底版 Agent（`0755`）与唯一开机自启跳板脚本（`0755`）；
 5. **`/usr/bin/ydopen-adbd`**：内置只读保底版开源静态 ARMv7 `ydopen-adbd`（`0755`，不覆盖原厂 `/usr/bin/adbd`，详见 [docs/ydopen-adbd.md](ydopen-adbd.md)）；
 6. **`/etc/ydopen-release`**：静态魔改元数据文件（`0644`，记录母盘 `osVersion`、`baseBackupId`、`recipeId`、`recipeRev`、`bakedAgentVersion`、`builtAt`）；
-7. **（默认写入）`/etc/ydopen/adb_keys`**：将主机 `$YDOPEN_HOME/adb/adbkey.pub` 写入只读保底 ADB 公钥（`0644`），供 `/userdisk` 清空时救援认证。
+7. **`/etc/ydopen/adb_keys`**：将主机 `$YDOPEN_HOME/adb/adbkey.pub` 写入只读保底 ADB 公钥（`0644`），供 `/userdisk` 清空时救援认证；拿不到有效公钥时中止制作。
 
 除此之外，OpenSSH 配置生成、主机密钥管理、保底 `sshd_config`、USB ADB 开机常开、`ydopen-adbd` 与 RSA-2048 公钥认证调度等一切可演进逻辑**全部在 `ydopen-agent`（Rust）内实现**。一旦双槽刷入 `recipeRev = 1` 跳板，后续几乎所有功能升级均无需重刷只读系统槽。
 

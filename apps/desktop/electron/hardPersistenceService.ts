@@ -337,7 +337,8 @@ export interface BuildDerivedModImageParams {
   goldenBackupDir: string | null;
   imagesRootDir: string;
   options: BuildDerivedImageOptions;
-  hostAdbPublicKeyLine?: string;
+  /** 写入只读槽 `/etc/ydopen/adb_keys` 的救援公钥；缺失时拒绝制作镜像。 */
+  hostAdbPublicKeyLine: string;
   customDeviceBinsDir?: string;
   onProgress?: (event: HardPersistenceProgressEvent) => void;
 }
@@ -393,6 +394,12 @@ export async function buildDerivedModImage(
 
   try {
     // 1. Preflight & Golden Stock Verification
+    const rescueAdbKeyLine = hostAdbPublicKeyLine.trim();
+    const rescueAdbKeyBody = rescueAdbKeyLine.split(/\s+/)[0] ?? '';
+    if (/[\r\n]/.test(rescueAdbKeyLine) || !/^[A-Za-z0-9+/]{128,}={0,2}$/.test(rescueAdbKeyBody)) {
+      throw new Error('本机 ADB 公钥缺失或格式无效，无法写入只读救援公钥，已中止制作镜像。');
+    }
+
     emit('preflight', 1, '正在校验本地原厂全量母盘 SHA-256…');
     const resolvedGoldenDir = options.goldenBackupDir?.trim() || goldenBackupDir?.trim() || '';
     if (!resolvedGoldenDir) {
@@ -534,17 +541,15 @@ export async function buildDerivedModImage(
       15_000,
     );
 
-    if (hostAdbPublicKeyLine?.trim()) {
-      const localRoAdbKeys = path.join(scratch, 'adb_keys');
-      await fs.promises.writeFile(localRoAdbKeys, `${hostAdbPublicKeyLine.trim()}\n`, 'utf8');
-      await adb.shell(serial, 'mkdir -p /userdisk/ydopen/stage/rootfs/etc/ydopen', 10_000);
-      await adb.push(
-        serial,
-        localRoAdbKeys,
-        '/userdisk/ydopen/stage/rootfs/etc/ydopen/adb_keys',
-        15_000,
-      );
-    }
+    const localRoAdbKeys = path.join(scratch, 'adb_keys');
+    await fs.promises.writeFile(localRoAdbKeys, `${rescueAdbKeyLine}\n`, 'utf8');
+    await adb.shell(serial, 'mkdir -p /userdisk/ydopen/stage/rootfs/etc/ydopen', 10_000);
+    await adb.push(
+      serial,
+      localRoAdbKeys,
+      '/userdisk/ydopen/stage/rootfs/etc/ydopen/adb_keys',
+      15_000,
+    );
 
     await adb.shell(
       serial,
@@ -553,7 +558,9 @@ export async function buildDerivedModImage(
         'R=/userdisk/ydopen/stage/rootfs',
         'cp /userdisk/ydopen/bin/ydopen-agent "$R/usr/bin/ydopen-agent"',
         'cp /userdisk/ydopen/bin/ydopen-adbd "$R/usr/bin/ydopen-adbd"',
-        'if [ -f "$R/etc/ydopen/adb_keys" ]; then chown 0:0 "$R/etc/ydopen" "$R/etc/ydopen/adb_keys" && chmod 755 "$R/etc/ydopen" && chmod 644 "$R/etc/ydopen/adb_keys"; fi',
+        'chown 0:0 "$R/etc/ydopen" "$R/etc/ydopen/adb_keys"',
+        'chmod 755 "$R/etc/ydopen"',
+        'chmod 644 "$R/etc/ydopen/adb_keys"',
         'mv "$R/usr/bin/runOtaMgr" "$R/usr/bin/runOtaMgr.orig"',
         'if [ -e "$R/usr/bin/recovery_other_system" ]; then',
         '  mv "$R/usr/bin/recovery_other_system" "$R/usr/bin/recovery_other_system.orig"',
@@ -631,6 +638,7 @@ export async function buildDerivedModImage(
         '  grep -Fq \'Ydopen:\' "$STAGE/mnt/usr/bin/recovery_other_system"',
         'fi',
         'grep -Fq \'root:$6$\' "$STAGE/mnt/etc/shadow"',
+        `grep -Fq '${rescueAdbKeyBody}' "$STAGE/mnt/etc/ydopen/adb_keys"`,
         'umount "$STAGE/mnt"',
         'sha256sum "$STAGE/new-system.erofs"',
       ].join('\n'),
@@ -1140,6 +1148,7 @@ export interface RunHardPersistenceParams {
   imagesRootDir?: string;
   backupsRootDir?: string;
   options: HardPersistenceOptions;
+  hostAdbPublicKeyLine: string;
   customDeviceBinsDir?: string;
   postFlashAction?: FlashInactiveSlotRequest['postFlashAction'];
   onProgress?: (event: HardPersistenceProgressEvent) => void;
@@ -1180,6 +1189,7 @@ export async function flashHardenedInactiveSlot(
       rootPassword: params.options.rootPassword,
       label: params.options.label,
     },
+    hostAdbPublicKeyLine: params.hostAdbPublicKeyLine,
     customDeviceBinsDir: params.customDeviceBinsDir,
     onProgress: params.onProgress,
   });
@@ -1194,6 +1204,7 @@ export async function flashHardenedInactiveSlot(
       source: { kind: 'derived-image', imageId: manifest.imageId },
       postFlashAction: params.postFlashAction ?? 'sync-standby-only',
     },
+    hostAdbPublicKeyLine: params.hostAdbPublicKeyLine,
     customDeviceBinsDir: params.customDeviceBinsDir,
     onProgress: params.onProgress,
   });
