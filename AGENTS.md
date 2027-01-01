@@ -28,7 +28,7 @@
   - `shared/`：主进程与渲染进程共用的纯类型与常量（两边都引用，不依赖 Node 或 DOM）：`ipc.ts`（IPC 接口契约、版本常量、快照结构与有道定制 `misc` 固化判定 `isAbActiveSlotConfirmed`）、`partitions.ts`（前置备份分区列表、A/B 槽名映射与禁写分区集合）、`logParser.ts`（多源设备日志词法着色与关键字高亮切分）、`screenPreview.ts`（降采样预览帧 `140×468` BGRA 旋正与放大算法）。
   - `src/`：React 渲染进程（类型检查走 `tsconfig.renderer.json`，有 DOM、无 Node，基于 Tailwind CSS v4 + `shadcn/ui` / Radix UI + `lucide-react` + `sonner`）：
     - 入口与窗口：`main.tsx`、`App.tsx`（主壳层、自动 USB 接入触发与全局状态）、`SimulatorApp.tsx`（独立透明无边框悬浮实机模拟器窗口）、`navigation.ts`、`api.ts`、`styles.css`、`index.html`。
-    - `modules/`：工具箱各一级功能模块（日常工作台、原厂应用、底层与系统，完整模块清单与职责唯一维护在 `docs/architecture.md` 第 6 节）。
+    - `modules/`：工具箱各一级功能模块（日常工作台、底层与系统、原厂应用，完整模块清单与职责唯一维护在 `docs/architecture.md` 第 6 节）。
     - `components/`：顶栏、侧边栏、设备遥测、实机边框、日志视图及 `components/ui/` 基础组件；`assets/stock-icons/`：原厂应用侧边栏图标；`lib/`：主题、演示脱敏与通用样式工具。
   - `resources/`：同仓构建生成的设备端与主机编译内置产物（已被 git 忽略，由 `npm run build:assets` 生成，打包时进 `extraResources`）：`device-bin/`（`mkfs.erofs`、`ydopen-agent`）、`miniapp/`（`ydopen-miniapp.amr`）、`quickjs/`（主机预编译 `ydopen-qjs` 与 `quickjs_tool.c`）。
   - 配置：`electron.vite.config.ts`（主进程/preload/渲染进程构建到 `out/`）、`electron-builder.json`（三平台安装包输出到 `dist/desktop/`）、`vitest.config.ts`。

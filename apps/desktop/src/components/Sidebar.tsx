@@ -73,39 +73,6 @@ export function Sidebar({ activeModule, snapshot, onSelectModule }: SidebarProps
     },
   ];
 
-  const stockAppItems: NavItemDescriptor[] = [
-    {
-      key: 'photos',
-      title: '相册',
-      subtitle: '词典笔相册 · AI 拍照',
-      iconSrc: photosIconUrl,
-    },
-    {
-      key: 'wordbook',
-      title: '词本与历史',
-      subtitle: '生词本 · 查词历史 · 导出',
-      iconSrc: wordbookIconUrl,
-    },
-    {
-      key: 'classnotes',
-      title: '课堂笔记',
-      subtitle: '录音转写 · 字幕 · 笔记导出',
-      iconSrc: classNotesIconUrl,
-    },
-    {
-      key: 'reciter',
-      title: '背单词',
-      subtitle: '词书进度 · 打卡 · 词表导出',
-      iconSrc: reciterIconUrl,
-    },
-    {
-      key: 'stockconfig',
-      title: '设备配置',
-      subtitle: 'Wi-Fi · 家长管控 · 空间清理',
-      iconSrc: stockConfigIconUrl,
-    },
-  ];
-
   const systemItems: NavItemDescriptor[] = [
     {
       key: 'services',
@@ -150,6 +117,39 @@ export function Sidebar({ activeModule, snapshot, onSelectModule }: SidebarProps
       title: '设备日志',
       subtitle: '守护进程 · SSH · 宿主日志',
       icon: FileText,
+    },
+  ];
+
+  const stockAppItems: NavItemDescriptor[] = [
+    {
+      key: 'photos',
+      title: '相册',
+      subtitle: '词典笔相册 · AI 拍照',
+      iconSrc: photosIconUrl,
+    },
+    {
+      key: 'wordbook',
+      title: '词本与历史',
+      subtitle: '生词本 · 查词历史 · 导出',
+      iconSrc: wordbookIconUrl,
+    },
+    {
+      key: 'classnotes',
+      title: '课堂笔记',
+      subtitle: '录音转写 · 字幕 · 笔记导出',
+      iconSrc: classNotesIconUrl,
+    },
+    {
+      key: 'reciter',
+      title: '背单词',
+      subtitle: '词书进度 · 打卡 · 词表导出',
+      iconSrc: reciterIconUrl,
+    },
+    {
+      key: 'stockconfig',
+      title: '设备配置',
+      subtitle: 'Wi-Fi · 家长管控 · 空间清理',
+      iconSrc: stockConfigIconUrl,
     },
   ];
 
@@ -238,8 +238,8 @@ export function Sidebar({ activeModule, snapshot, onSelectModule }: SidebarProps
     >
       <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto p-3">
         {renderGroup('日常工作台', workbenchItems)}
-        {renderGroup('原厂应用', stockAppItems)}
         {renderGroup('底层与系统', systemItems)}
+        {renderGroup('原厂应用', stockAppItems)}
       </div>
     </aside>
   );
