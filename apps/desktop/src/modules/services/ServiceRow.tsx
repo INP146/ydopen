@@ -179,8 +179,22 @@ export function ServiceRow({
                 <TooltipContent>查看日志</TooltipContent>
               </Tooltip>
             ) : (
-              // 无独立日志的内置服务留出同等图标位，保证同组所有行的启停/重启按钮垂直对齐
-              <span className="size-7 shrink-0" aria-hidden="true" />
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <span className="inline-flex">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      disabled
+                      aria-label={`${service.name} 无独立日志`}
+                    >
+                      <FileText className="size-3.5" />
+                    </Button>
+                  </span>
+                </TooltipTrigger>
+                <TooltipContent>该服务无独立日志</TooltipContent>
+              </Tooltip>
             )}
 
             {service.kind === 'custom' && (
