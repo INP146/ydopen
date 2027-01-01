@@ -1,6 +1,10 @@
 import { ArrowLeft, FolderSearch, Plus } from 'lucide-react';
 import type { Dispatch, ReactNode, SetStateAction } from 'react';
-import type { BackupVerificationResult, DerivedImageManifest } from '../../../shared/ipc.js';
+import type {
+  BackupVerificationResult,
+  DerivedImageManifest,
+  LocalOtaPackage,
+} from '../../../shared/ipc.js';
 import { formatBytes } from '../../api.js';
 import { Button } from '../../components/ui/button.js';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../../components/ui/dialog.js';
@@ -20,6 +24,7 @@ import {
   type LibraryKey,
 } from './libraryModel.js';
 import type { SystemActionProps } from './types.js';
+import { OtaPackageDetail } from './OtaPackageDetail.js';
 import { UpgradeGoldenView, type UpgradeDraft } from './UpgradeGoldenView.js';
 import type { SystemJob } from './useSystemJob.js';
 import { ViewFooter } from './viewParts.js';
@@ -92,6 +97,7 @@ export function LibraryDialog({
   upgradeDraft,
   onUpgradeDraftChange,
   onOpenUpgrade,
+  onUseOtaPackage,
   onLinkBackup,
   ...actions
 }: SystemActionProps & {
@@ -108,6 +114,7 @@ export function LibraryDialog({
   upgradeDraft: UpgradeDraft | null;
   onUpgradeDraftChange: Dispatch<SetStateAction<UpgradeDraft | null>>;
   onOpenUpgrade: (goldenDir: string) => void;
+  onUseOtaPackage: (pkg: LocalOtaPackage, goldenDir: string) => void;
   onLinkBackup: () => void;
 }) {
   const { snapshot, busyLabel } = actions;
@@ -120,7 +127,7 @@ export function LibraryDialog({
 
   if (!state) return null;
 
-  const { backups, derivedImages } = snapshot;
+  const { backups, derivedImages, otaPackages } = snapshot;
   const groups = groupLibrary(backups, derivedImages);
   const manage = state.mode === 'manage';
   const firstKey: LibraryKey | null =
@@ -130,10 +137,16 @@ export function LibraryDialog({
         ? `derived:${groups.orphanImages[0].imageId}`
         : manage && groups.dailyBackups[0]
           ? backupKey(groups.dailyBackups[0])
-          : null;
-  const selectedKey = findLibraryItem(state.selected, backups, derivedImages)
-    ? state.selected
-    : firstKey;
+          : manage && otaPackages[0]
+            ? `ota:${otaPackages[0].fileName}`
+            : null;
+  const findPackage = (key: LibraryKey | null) =>
+    (manage && otaPackages.find((p) => `ota:${p.fileName}` === key)) || null;
+  const selectedKey =
+    findLibraryItem(state.selected, backups, derivedImages) || findPackage(state.selected)
+      ? state.selected
+      : firstKey;
+  const otaPackage = findPackage(selectedKey);
   const item = findLibraryItem(selectedKey, backups, derivedImages);
 
   const derivedGroup = (it: LibraryItem) =>
@@ -149,7 +162,7 @@ export function LibraryDialog({
 
   const heading = {
     browse: manage
-      ? ['备份与镜像', '保存在这台电脑上的原厂母盘、系统镜像和日常备份。']
+      ? ['备份与镜像', '保存在这台电脑上的原厂母盘、系统镜像、日常备份和官方更新包。']
       : ['选择要刷写的镜像', '原厂母盘可以把词典笔刷回原厂系统。'],
     'create-backup': ['新建备份', '从已连接的词典笔导出到电脑。'],
     'build-image': ['制作镜像', `母盘：${goldenName} · OS ${golden?.osVersion ?? ''}`],
@@ -266,6 +279,33 @@ export function LibraryDialog({
               {manage && groups.dailyBackups.length > 0 && (
                 <Group title="日常备份">{groups.dailyBackups.map(backupRow)}</Group>
               )}
+              {manage && otaPackages.length > 0 && (
+                <Group title="官方更新包">
+                  {otaPackages.map((pkg) => {
+                    const key: LibraryKey = `ota:${pkg.fileName}`;
+                    return (
+                      <Row
+                        key={key}
+                        title={
+                          pkg.baseVersion
+                            ? `${pkg.baseVersion} → ${pkg.targetVersion}`
+                            : pkg.targetVersion
+                        }
+                        meta={`${formatBytes(pkg.sizeBytes)} · ${new Date(pkg.modifiedAt).toLocaleDateString('zh-CN')}`}
+                        tag={
+                          pkg.state === 'partial'
+                            ? '未下载完'
+                            : pkg.state === 'invalid'
+                              ? '文件损坏'
+                              : undefined
+                        }
+                        selected={selectedKey === key}
+                        onSelect={() => show(BROWSE, key)}
+                      />
+                    );
+                  })}
+                </Group>
+              )}
               {!firstKey && (
                 <p className="px-2.5 py-2 text-xs leading-relaxed text-muted-foreground">
                   {manage
@@ -275,6 +315,17 @@ export function LibraryDialog({
               )}
             </div>
             <div className="min-h-0 overflow-y-auto px-5 py-4">
+              {otaPackage && (
+                <OtaPackageDetail
+                  pkg={otaPackage}
+                  snapshot={snapshot}
+                  busyLabel={busyLabel}
+                  onUse={onUseOtaPackage}
+                  onRunAction={actions.onRunAction}
+                  onSnapshotChange={actions.onSnapshotChange}
+                  onNotice={actions.onNotice}
+                />
+              )}
               {item && (
                 <LibraryDetail
                   item={item}
@@ -351,6 +402,7 @@ export function LibraryDialog({
             busyLabel={busyLabel}
             onRunAction={actions.onRunAction}
             onRunJob={actions.onRunJob}
+            onRefresh={actions.onRefresh}
             onSnapshotChange={actions.onSnapshotChange}
             onNotice={actions.onNotice}
             onSynthesized={(dir) => show(BROWSE, `stock:${dir}`)}

@@ -10,7 +10,7 @@
    - **设备端 `/userdisk/ydopen/config/`**：词典笔上的 `services.json`（OpenSSH / USB ADB / 自制应用防清退三项持久化系统服务开关）、`ssh/authorized_keys`、SSH 主机密钥（变了会导致用户电脑 `known_hosts` 报警）及 `usb/`（含 `ydopen-adbd` 授权公钥）配置。
 2. **派生数据（可从源数据或内置资源重新生成，不做复杂格式迁移，必要时直接重建或热替换）**
    - **`$YDOPEN_HOME/images/<镜像目录>/`**：由「原厂全量母盘 + `ModRecipe`」纯净派生的魔改 `system.erofs` 与 `image-manifest.json`（配方升级时从原厂母盘重新派生新镜像即可）。
-   - **`$YDOPEN_HOME/ota-packages/`**：在线取包下载的官方更新包（`<版本>-<MD5>.img`）与未完成的 `.part` 续传文件，合成完成后即可删除；包地址不落盘。
+   - **`$YDOPEN_HOME/ota-packages/`**：在线取包下载的官方更新包（`<版本>-<MD5>.img`）与未完成的 `.part` 续传文件，合成完成后即可删除（桌面端「备份与镜像」弹层可查看和删除）；目录即唯一来源，不另存索引，包地址不落盘。
    - **`$YDOPEN_HOME/tools/platform-tools/`** 与 **`$YDOPEN_HOME/electron/`**：按 `platformTools.lock.json` 下载的主机 `adb`，以及 Electron `userData`、相册/录音磁盘缓存（`photo-cache/`、`audio-cache/`）与可重建的纯界面 `localStorage` 偏好（如演示脱敏模式、已关闭的备用槽同步提示）。
    - **设备端 `/userdisk/ydopen/bin/ydopen-agent` 与配套 miniapp**：桌面端升级后连接 USB 1 秒推送内置新版覆盖即可（由 `/health` 的 `version` / `protocolEpoch` 驱动，见 `docs/architecture.md` 第 3.3 节）。
 

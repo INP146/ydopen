@@ -20,7 +20,7 @@ import { cn } from '../../lib/utils.js';
 import type { LibraryItem } from './libraryModel.js';
 import type { SystemActionProps } from './types.js';
 
-function Fields({ rows }: { rows: Array<[name: string, value: ReactNode, wide?: boolean]> }) {
+export function Fields({ rows }: { rows: Array<[name: string, value: ReactNode, wide?: boolean]> }) {
   return (
     <dl className="grid grid-cols-2 gap-x-6 gap-y-2 text-xs">
       {rows.map(([name, value, wide]) => (
@@ -33,7 +33,7 @@ function Fields({ rows }: { rows: Array<[name: string, value: ReactNode, wide?: 
   );
 }
 
-function DeleteButton({
+export function DeleteButton({
   title,
   description,
   disabled,

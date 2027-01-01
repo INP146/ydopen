@@ -1,6 +1,6 @@
 import { Plus } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
-import type { BackupVerificationResult, PostFlashAction } from '../../shared/ipc.js';
+import type { BackupVerificationResult, LocalOtaPackage, PostFlashAction } from '../../shared/ipc.js';
 import { desktopApi } from '../api.js';
 import { Button } from '../components/ui/button.js';
 import { FlashPanel } from './system/FlashPanel.js';
@@ -58,6 +58,25 @@ export function SystemBackupModule({ job, onDismissJob, ...props }: SystemBackup
     setUpgradeDraft((prev) => (prev?.baseDir === goldenDir ? prev : emptyUpgradeDraft(goldenDir)));
     openLibrary({ name: 'upgrade-golden', goldenDir }, `stock:${goldenDir}`);
   };
+  const upgradeWithPackage = (pkg: LocalOtaPackage, goldenDir: string) =>
+    void onRunAction('核验更新包', async () => {
+      const report = await desktopApi().inspectOtaPackages([pkg.filePath], goldenDir);
+      setUpgradeDraft({
+        ...emptyUpgradeDraft(goldenDir),
+        step: 'review',
+        packagePaths: [pkg.filePath],
+        report,
+      });
+      // 核验期间用户可能已关闭弹层，此时不重新打开
+      setLibrary(
+        (prev) =>
+          prev && {
+            ...prev,
+            view: { name: 'upgrade-golden', goldenDir },
+            selected: `stock:${goldenDir}`,
+          },
+      );
+    });
   const linkBackup = () =>
     void onRunAction('关联已有备份', async () => {
       const res = await desktopApi().pickExistingBackupDir();
@@ -177,6 +196,7 @@ export function SystemBackupModule({ job, onDismissJob, ...props }: SystemBackup
         upgradeDraft={upgradeDraft}
         onUpgradeDraftChange={setUpgradeDraft}
         onOpenUpgrade={openUpgrade}
+        onUseOtaPackage={upgradeWithPackage}
         onLinkBackup={linkBackup}
       />
     </div>

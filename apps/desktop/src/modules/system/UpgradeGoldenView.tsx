@@ -20,6 +20,7 @@ import { Button } from '../../components/ui/button.js';
 import { Input } from '../../components/ui/input.js';
 import { Label } from '../../components/ui/label.js';
 import { cn } from '../../lib/utils.js';
+import { canUpgradeWith } from './libraryModel.js';
 import type { SystemActionProps } from './types.js';
 import { ViewFooter } from './viewParts.js';
 
@@ -50,10 +51,11 @@ export function UpgradeGoldenView({
   busyLabel,
   onRunAction,
   onRunJob,
+  onRefresh,
   onSnapshotChange,
   onNotice,
   onSynthesized,
-}: Omit<SystemActionProps, 'hasControl' | 'onRefresh'> & {
+}: Omit<SystemActionProps, 'hasControl'> & {
   golden: BackupSummary;
   draft: UpgradeDraft;
   onDraftChange: Dispatch<SetStateAction<UpgradeDraft | null>>;
@@ -67,6 +69,14 @@ export function UpgradeGoldenView({
   const setStep = (step: UpgradeDraft['step']) => onDraftChange({ ...draft, step });
   const showReport = (packagePaths: string[], next: OtaInspectReport) =>
     onDraftChange({ ...emptyUpgradeDraft(baseDir), step: 'review', packagePaths, report: next });
+
+  const inspect = (pick: () => Promise<string[]>) =>
+    void onRunAction('核验更新包', async () => {
+      const picked = await pick();
+      if (picked.length === 0) return;
+      showReport(picked, await desktopApi().inspectOtaPackages(picked, baseDir));
+    });
+  const usablePackages = snapshot.otaPackages.filter((pkg) => canUpgradeWith(pkg, golden));
 
   // 未通过的排在前面
   const checks = [...(report?.checks ?? [])].sort((a, b) => Number(a.passed) - Number(b.passed));
@@ -93,7 +103,23 @@ export function UpgradeGoldenView({
       <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
         {draft.step === 'pick' && (
           <div className="flex flex-col divide-y divide-border/70">
-            <div className="flex items-center justify-between gap-6 pb-4">
+            {usablePackages.map((pkg) => (
+              <div key={pkg.fileName} className="flex items-center justify-between gap-6 pb-4 not-first:pt-4">
+                <div>
+                  <div className="text-xs font-semibold text-foreground">
+                    已下载的 {pkg.targetVersion} 更新包
+                  </div>
+                  <p className="text-[11.5px] leading-relaxed text-muted-foreground tabular-nums">
+                    {formatBytes(pkg.sizeBytes)} ·{' '}
+                    {new Date(pkg.modifiedAt).toLocaleDateString('zh-CN')} 下载
+                  </p>
+                </div>
+                <Button type="button" disabled={busy} onClick={() => inspect(async () => [pkg.filePath])}>
+                  使用
+                </Button>
+              </div>
+            ))}
+            <div className="flex items-center justify-between gap-6 pb-4 not-first:pt-4">
               <div>
                 <div className="text-xs font-semibold text-foreground">使用本地更新包</div>
                 <p className="text-[11.5px] leading-relaxed text-muted-foreground">
@@ -104,13 +130,7 @@ export function UpgradeGoldenView({
                 type="button"
                 variant="outline"
                 disabled={busy}
-                onClick={() =>
-                  void onRunAction('核验更新包', async () => {
-                    const picked = await desktopApi().pickOtaPackageFiles();
-                    if (picked.length === 0) return;
-                    showReport(picked, await desktopApi().inspectOtaPackages(picked, baseDir));
-                  })
-                }
+                onClick={() => inspect(() => desktopApi().pickOtaPackageFiles())}
               >
                 <FolderSearch />
                 选择文件…
@@ -275,6 +295,7 @@ export function UpgradeGoldenView({
                     baseBackupDir: baseDir,
                   });
                   showReport([res.packagePath], res.report);
+                  await onRefresh();
                   return res.report.ok
                     ? '更新包已下载并通过核验，可以继续合成。'
                     : '更新包已下载，但核验未通过，请查看原因。';

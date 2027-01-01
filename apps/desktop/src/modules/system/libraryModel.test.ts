@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import type { BackupSummary, DerivedImageManifest } from '../../../shared/ipc.js';
+import type { BackupSummary, DerivedImageManifest, LocalOtaPackage } from '../../../shared/ipc.js';
 import {
+  canUpgradeWith,
   findLibraryItem,
   groupLibrary,
   resolveFlashTarget,
@@ -45,6 +46,16 @@ describe('resolveFlashTarget', () => {
     expect(resolveFlashTarget('stock:/b/d1', backups, [])).toBeNull();
     expect(findLibraryItem('backup:/b/d1', backups, [])?.kind).toBe('backup');
   });
+});
+
+it('canUpgradeWith 只匹配起始版本一致的母盘和下载完整的包', () => {
+  const golden = { ...backup('g1', true), osVersion: '4.61.0' };
+  const pkg = { state: 'ready', baseVersion: '4.61.0' } as LocalOtaPackage;
+  expect(canUpgradeWith(pkg, golden)).toBe(true);
+  expect(canUpgradeWith({ ...pkg, baseVersion: null }, golden)).toBe(true);
+  expect(canUpgradeWith({ ...pkg, baseVersion: '4.61.1' }, golden)).toBe(false);
+  expect(canUpgradeWith({ ...pkg, state: 'partial', baseVersion: null }, golden)).toBe(false);
+  expect(canUpgradeWith(pkg, { ...golden, isGoldenStock: false })).toBe(false);
 });
 
 it('toFlashSource 还原刷写来源', () => {

@@ -2,11 +2,12 @@ import type {
   BackupSummary,
   DerivedImageManifest,
   FlashImageSource,
+  LocalOtaPackage,
 } from '../../../shared/ipc.js';
 
 /** 备份与镜像弹层中一个条目的唯一键；`stock:` 与 `derived:` 可作为刷写来源 */
-export type LibraryKey = `stock:${string}` | `derived:${string}` | `backup:${string}`;
-export type FlashTargetKey = Exclude<LibraryKey, `backup:${string}`>;
+export type FlashTargetKey = `stock:${string}` | `derived:${string}`;
+export type LibraryKey = FlashTargetKey | `backup:${string}` | `ota:${string}`;
 
 export interface LibraryGroups {
   goldens: Array<{ backup: BackupSummary; images: DerivedImageManifest[] }>;
@@ -53,6 +54,15 @@ export function findLibraryItem(
   }
   const backup = backups.find((b) => backupKey(b) === key);
   return backup ? { kind: backup.isGoldenStock ? 'stock' : 'backup', backup } : null;
+}
+
+/** 更新包能升级哪些母盘：增量包只认起始版本，全量包可用于任何母盘 */
+export function canUpgradeWith(pkg: LocalOtaPackage, golden: BackupSummary): boolean {
+  return (
+    golden.isGoldenStock &&
+    pkg.state === 'ready' &&
+    (pkg.baseVersion === null || pkg.baseVersion === golden.osVersion)
+  );
 }
 
 /**
